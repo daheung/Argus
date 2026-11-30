@@ -36,12 +36,12 @@ private:
 		PCFLT_RELATED_OBJECTS FltObjects,
 		PVOID* CompletionContext) noexcept;
 
-	static FLT_POSTOP_CALLBACK_STATUS OnPostOperationFilterPassiveCallback(
-		FMinifilter& Filter,
-		PFLT_CALLBACK_DATA CallbackData,
-		PCFLT_RELATED_OBJECTS FltObjects,
-		void* CompletionContext,
-		FLT_POST_OPERATION_FLAGS Flags) noexcept;
+	//static FLT_POSTOP_CALLBACK_STATUS OnPostOperationFilterPassiveCallback(
+	//	FMinifilter& Filter,
+	//	PFLT_CALLBACK_DATA CallbackData,
+	//	PCFLT_RELATED_OBJECTS FltObjects,
+	//	void* CompletionContext,
+	//	FLT_POST_OPERATION_FLAGS Flags) noexcept;
 
 public:
 	class FRules

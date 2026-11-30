@@ -7,7 +7,7 @@ namespace
 {
 	void SnapshotPreOperation(FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 	{
-		UNREFERENCED_PARAMETER(CompletionContext);
+		CORE_UNREFERENCED_PARAMETER(CompletionContext);
 
 		Argus::Minifilter::FMinifilterContext Context{};
 		const NTSTATUS Status = Filter.ReadStreamHandleContext(FltObjects, Context);
@@ -36,7 +36,7 @@ namespace
 
 FLT_PREOP_CALLBACK_STATUS FCloseOperation::OnPreOperationCallback(FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 {
-	UNREFERENCED_PARAMETER(FltObjects);
+	CORE_UNREFERENCED_PARAMETER(FltObjects);
 	*CompletionContext = nullptr;
 
 	const EFilterMode FilterMode = Filter.GetFilterMode();

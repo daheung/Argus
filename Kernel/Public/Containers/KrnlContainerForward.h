@@ -37,6 +37,9 @@ using TNonPageArrayLock = TKrnlContainerLock<EContainerLockType::Spinlock>;
 template <EPoolType PoolType, typename ElementType, typename AllocatorType = TKrnlElLinearAllocator<ElementType, int32, PoolType>>
 using TSpscCircularQueue = TKrnlSpscCircularQueue<PoolType, ElementType, AllocatorType>;
 
+template <EPoolType PoolType, typename ElementType, typename AllocatorType = TKrnlElLinearAllocator<ElementType, int32, PoolType>>
+class TQueue;
+
 template <EPoolType PoolType = EPoolType::Paged>
 using FString = FKrnlString<PoolType>;
 

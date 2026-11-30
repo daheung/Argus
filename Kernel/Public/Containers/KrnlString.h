@@ -6,23 +6,7 @@
 #include "Core/Public/Misc/CString.h"
 #include "Core/Public/Misc/GenericString.h"
 
-namespace ESearchCase
-{
-	enum Type
-	{
-		CaseSecsitive,
-		IgnoreCase,
-	};
-}
-
-namespace ESearchDir
-{
-	enum Type
-	{
-		FromStart,
-		FromEnd,
-	};
-}
+#include "Kernel/Public/Containers/KrnlStringView.h"
 
 namespace Argus::String
 {
@@ -39,6 +23,17 @@ namespace Argus::String
 template <EPoolType InPoolType>
 class FKrnlString
 {
+    NODISCARD static FORCEINLINE FKrnlString CopyView(FStringView View) noexcept
+    {
+        FKrnlString Result;
+		if (View.Len() != 0)
+		{
+            (void)Result.InitializeWithLength(View.GetData(), static_cast<int32>(View.Len()));
+		}
+
+        return Result;
+    }
+
 public:
 	static constexpr EPoolType PoolType = InPoolType;
 
@@ -363,8 +358,15 @@ public:
 
 	NODISCARD FORCEINLINE bool IsValidIndex(int32 Index) const
 	{
-		return Index >= 0 && Index < Len();
+		return AsView().IsValidIndex(Index);
 	}
+
+	NODISCARD FORCEINLINE FStringView AsView() const & noexcept 
+	{ 
+		return { **this, static_cast<uint32>(Len()) }; 
+	}
+
+	FStringView AsView() const && = delete;
 
 	NODISCARD FORCEINLINE const TArrayCharType* operator*() const
 	{
@@ -613,9 +615,9 @@ public:
 
 	bool RemoveFromEnd(const TArrayCharType* InSuffix, int32 InSuffixLen, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase)
 	{
-		UNREFERENCED_PARAMETER(InSuffix);
-		UNREFERENCED_PARAMETER(InSuffixLen);
-		UNREFERENCED_PARAMETER(SearchCase);
+		CORE_UNREFERENCED_PARAMETER(InSuffix);
+		CORE_UNREFERENCED_PARAMETER(InSuffixLen);
+		CORE_UNREFERENCED_PARAMETER(SearchCase);
 
 		// Not Implementation.
 		return false;
@@ -933,108 +935,108 @@ public:
 
 	NODISCARD FORCEINLINE friend bool operator<=(const FKrnlString& Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(*Lhs, *Rhs) <= 0;
+		return FGenericStricmp::Stricmp(*Lhs, *Rhs) <= 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator<=(const FKrnlString& Lhs, const CharType* Rhs)
 	{
-		return Stricmp(*Lhs, Rhs) <= 0;
+		return FGenericStricmp::Stricmp(*Lhs, Rhs) <= 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator<=(const CharType* Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(Lhs, *Rhs) <= 0;
+		return FGenericStricmp::Stricmp(Lhs, *Rhs) <= 0;
 	}
 
 
 	NODISCARD FORCEINLINE friend bool operator<(const FKrnlString& Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(*Lhs, *Rhs) < 0;
+		return FGenericStricmp::Stricmp(*Lhs, *Rhs) < 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator<(const FKrnlString& Lhs, const CharType* Rhs)
 	{
-		return Stricmp(*Lhs, Rhs) < 0;
+		return FGenericStricmp::Stricmp(*Lhs, Rhs) < 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator<(const CharType* Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(Lhs, *Rhs) < 0;
+		return FGenericStricmp::Stricmp(Lhs, *Rhs) < 0;
 	}
 
 
 	NODISCARD FORCEINLINE friend bool operator>=(const FKrnlString& Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(*Lhs, *Rhs) >= 0;
+		return FGenericStricmp::Stricmp(*Lhs, *Rhs) >= 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator>=(const FKrnlString& Lhs, const CharType* Rhs)
 	{
-		return Stricmp(*Lhs, Rhs) >= 0;
+		return FGenericStricmp::Stricmp(*Lhs, Rhs) >= 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator>=(const CharType* Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(Lhs, *Rhs) >= 0;
+		return FGenericStricmp::Stricmp(Lhs, *Rhs) >= 0;
 	}
 
 
 	NODISCARD FORCEINLINE friend bool operator>(const FKrnlString& Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(*Lhs, *Rhs) > 0;
+		return FGenericStricmp::Stricmp(*Lhs, *Rhs) > 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator>(const FKrnlString& Lhs, const CharType* Rhs)
 	{
-		return Stricmp(*Lhs, Rhs) > 0;
+		return FGenericStricmp::Stricmp(*Lhs, Rhs) > 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator>(const CharType* Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(Lhs, *Rhs) > 0;
+		return FGenericStricmp::Stricmp(Lhs, *Rhs) > 0;
 	}
 
 
 	NODISCARD FORCEINLINE bool operator==(const FKrnlString& Rhs) const
 	{
-		return Equals(Rhs, ESearchCase::IgnoreCase);
+		return FGenericStricmp::Stricmp(**this, *Rhs) == 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE bool operator==(const CharType* Rhs) const
 	{
-		return Stricmp(**this, Rhs) == 0;
+		return FGenericStricmp::Stricmp(**this, Rhs) == 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator==(const CharType* Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(Lhs, *Rhs) == 0;
+		return FGenericStricmp::Stricmp(Lhs, *Rhs) == 0;
 	}
 
 	NODISCARD FORCEINLINE bool operator!=(const FKrnlString& Rhs) const
 	{
-		return !Equals(Rhs, ESearchCase::IgnoreCase);
+		return FGenericStricmp::Stricmp(**this, *Rhs) != 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE bool operator!=(const CharType* Rhs) const
 	{
-		return Stricmp(**this, Rhs) != 0;
+		return FGenericStricmp::Stricmp(**this, Rhs) != 0;
 	}
 
 	template <typename CharType>
 	NODISCARD FORCEINLINE friend bool operator!=(const CharType* Lhs, const FKrnlString& Rhs)
 	{
-		return Stricmp(Lhs, **Rhs) != 0;
+		return FGenericStricmp::Stricmp(Lhs, *Rhs) != 0;
 	}
 
 	/**
@@ -1051,7 +1053,7 @@ public:
 
 	NODISCARD FORCEINLINE FKrnlString Left(int32 Count) const&
 	{
-		return FKrnlString(CoreClamp(Count, 0, Len()), **this);
+		return CopyView(AsView().Left(Count));
 	}
 
 	NODISCARD FORCEINLINE FKrnlString Left(int32 Count)&&
@@ -1069,8 +1071,7 @@ public:
 
 	NODISCARD FORCEINLINE FKrnlString LeftChop(int32 Count) const&
 	{
-		const int32 Length = Len();
-		return FKrnlString(CoreClamp(Length - Count, 0, Length), **this);
+		return CopyView(AsView().LeftChop(Count));
 	}
 
 	NODISCARD FORCEINLINE FKrnlString LeftChop(int32 Count)&&
@@ -1087,8 +1088,7 @@ public:
 
 	NODISCARD FORCEINLINE FKrnlString Right(int32 Count) const&
 	{
-		const int32 Length = Len();
-		return FKrnlString(**this + Length - CoreClamp(Count, 0, Length));
+		return CopyView(AsView().Right(Count));
 	}
 
 	NODISCARD FORCEINLINE FKrnlString Right(int32 Count) &&
@@ -1105,9 +1105,7 @@ public:
 
 	NODISCARD FORCEINLINE FKrnlString RightChop(int32 Count) const&
 	{
-		const int32 Length = Len();
-		const int32 Skip = CoreClamp(Count, 0, Length);
-		return FKrnlString(Length - Skip, **this + Skip);
+		return CopyView(AsView().RightChop(Count));
 	}
 
 	NODISCARD FORCEINLINE FKrnlString RightChop(int32 Count) &&
@@ -1121,7 +1119,7 @@ public:
 		return RemoveAt(0, Count, bAllowShrinking);
 	}
 
-	NODISCARD FKrnlString Mid(int32 Start, int32 Count) const&;
+	NODISCARD FKrnlString Mid(int32 Start, int32 Count) const& { return CopyView(AsView().Mid(Start, Count)); }
 	NODISCARD FKrnlString Mid(int32 Start, int32 Count) &&;
 
 	NODISCARD FORCEINLINE FKrnlString Mid(int32 Start) const& { return RightChop(Start); }
@@ -1166,12 +1164,20 @@ public:
 		return Find(*SubStr, SubStr.Len(), SearchCase, SearchDir, StartPosition);
 	}
 
-	NODISCARD int32 Find(
-		const WIDECHAR* SubStr,
-		int32 InSubStrLen,
-		ESearchCase::Type SearchCase = ESearchCase::IgnoreCase,
-		ESearchDir::Type SearchDir = ESearchDir::FromStart,
-		int32 StartPosition = INDEX_NONE) const;
+	NODISCARD FORCEINLINE int32 Find(
+		const WIDECHAR* SubStr, 
+		int32 InSubStrLen, 
+		ESearchCase::Type SearchCase = ESearchCase::IgnoreCase, 
+		ESearchDir::Type SearchDir = ESearchDir::FromStart, 
+		int32 StartPosition = INDEX_NONE) const
+	{
+		if (InSubStrLen < 0 || (!SubStr && InSubStrLen > 0))
+		{
+			return INDEX_NONE;
+		}
+
+		return static_cast<int32>(AsView().Find({ SubStr, static_cast<uint32>(InSubStrLen) }, SearchCase, SearchDir, StartPosition));
+	}
 
 	template <typename TCharRangeType, typename TEnableIf<TIsWideCharRangeNotCArrayNotFKrnlString<TCharRangeType>::Value>::Type* = nullptr>
 	NODISCARD FORCEINLINE bool Contains(TCharRangeType&& SubStr, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase,
@@ -1201,48 +1207,33 @@ public:
 
 	NODISCARD FORCEINLINE bool FindChar(WIDECHAR InChar, int32& Index) const
 	{
-		return Data.Find(InChar, Index);
+		int64 Offset;
+		const bool Found = AsView().FindChar(InChar, Offset);
+		if (!Found && InChar == 0 && Data.Num() > 0)
+		{
+			Index = Len();
+			return true;
+		}
+		Index = static_cast<int32>(Offset);
+		return Found;
 	}
 
 	NODISCARD FORCEINLINE bool FindLastChar(WIDECHAR InChar, int32& Index) const
 	{
-		for (Index = Len(); Index > 0;)
-		{
-			--Index;
-			if (Data.GetData()[Index] == InChar)
-			{
-				return true;
-			}
-		}
-		Index = INDEX_NONE;
-		return false;
+		int64 Offset;
+		const bool Found = AsView().FindLastChar(InChar, Offset);
+		Index = static_cast<int32>(Offset);
+		return Found;
 	}
 
 	NODISCARD FORCEINLINE bool Equals(const FKrnlString& Other, ESearchCase::Type SearchCase = ESearchCase::CaseSecsitive) const
 	{
-		int32 Num = Data.Num();
-		int32 OtherNum = Other.Data.Num();
-
-		if (Num != OtherNum)
-		{
-			// special case FKrnlString() == FKrnlString("")
-			return Num + OtherNum == 1;
-		}
-		else if (Num > 1)
-		{
-			return SearchCase == ESearchCase::CaseSecsitive
-				? TCString<TArrayCharType>::Strcmp(Data.GetData(), Other.Data.GetData()) == 0
-				: TCString<TArrayCharType>::Stricmp(Data.GetData(), Other.Data.GetData()) == 0;
-		}
-
-		return true;
+		return AsView().Equals(Other.AsView(), SearchCase);
 	}
 
 	FORCEINLINE int32 Compare(const FKrnlString& Other, ESearchCase::Type SearchCase = ESearchCase::CaseSecsitive) const
 	{
-		return SearchCase == ESearchCase::CaseSecsitive
-			? TCString<TArrayCharType>::Strcmp (**this, *Other)
-			: TCString<TArrayCharType>::Stricmp(**this, *Other);
+		return AsView().Compare(Other.AsView(), SearchCase);
 	}
 
 	bool Split(const FKrnlString& InS, FKrnlString* LeftS, FKrnlString* RightS, ESearchCase::Type SearchCase,
@@ -1274,7 +1265,7 @@ public:
 	NODISCARD FKrnlString LeftPad(int32 ChCount) const;
 	NODISCARD FKrnlString RightPad(int32 ChCount) const;
 
-	NODISCARD bool IsNumeric() const;
+	NODISCARD bool IsNumeric() const { return AsView().IsNumeric(); }
 
 	template <typename FmtType, typename... Types>
 	NODISCARD static FORCEINLINE FKrnlString Printf(const FmtType& Fmt, Types... Args)
@@ -1400,7 +1391,10 @@ public:
 		return StartsWith(*InPrefix, InPrefix.Len(), SearchCase);
 	}
 
-	NODISCARD bool StartsWith(const WIDECHAR* InPrefix, int32 InPrefixLen, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase) const;
+	NODISCARD bool StartsWith(const WIDECHAR* InPrefix, int32 InPrefixLen, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase) const
+	{
+		return InPrefix && InPrefixLen > 0 && AsView().StartsWith({ InPrefix, static_cast<uint32>(InPrefixLen) }, SearchCase);
+	}
 
 
 	template <typename TCharRangeType, typename TEnableIf<TIsCharRangeNotCArrayNotFKrnlString<TCharRangeType>::Value>::Type* = nullptr>
@@ -1420,7 +1414,10 @@ public:
 		return EndsWith(*InPrefix, InPrefix.Len(), SearchCase);
 	}
 
-	NODISCARD bool EndsWith(const WIDECHAR* InSuffix, int32 InSuffixLen, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase) const;
+	NODISCARD bool EndsWith(const WIDECHAR* InSuffix, int32 InSuffixLen, ESearchCase::Type SearchCase = ESearchCase::IgnoreCase) const
+	{
+		return InSuffix && InSuffixLen > 0 && AsView().EndsWith({ InSuffix, static_cast<uint32>(InSuffixLen) }, SearchCase);
+	}
 
 public:
 	void Reserve(int32 CharacterCount);

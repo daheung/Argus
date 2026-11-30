@@ -161,7 +161,7 @@ namespace Core::Private::String
     template <typename Pointer>
     FORCEINLINE bool IsRangeEmpty(const Pointer& Ptr, const int32& Len)
     {
-        UNREFERENCED_PARAMETER(Ptr);
+        CORE_UNREFERENCED_PARAMETER(Ptr);
         return Len <= 0;
     }
 

@@ -43,30 +43,30 @@ void FRegistryCallback::OnPostRegistryCallback(const FRegistryOperationContext& 
 {
 	// The notify queue records completion status. Post policy is not part of
 	// this audit-only draft.
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 }
 
 NTSTATUS FRegistryCallback::ApplySetKeyInformationRule(const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }
 
 NTSTATUS FRegistryCallback::ApplySetValueRule(const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }
 
 NTSTATUS FRegistryCallback::ApplyDeleteKeyRule(const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }
 
 NTSTATUS FRegistryCallback::ApplyDeleteValueRule(const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }
 
@@ -89,21 +89,21 @@ NTSTATUS FRegistryCreateKeyRules::ApplyRule(FDriverContext& Context, const FRegi
 
 NTSTATUS FRegistryCreateKeyRules::ApplyAgentProcessRule(FDriverContext& Context, const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Context);
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }
 
 NTSTATUS FRegistryCreateKeyRules::ApplyProtectedProcessRule(FDriverContext& Context, const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Context);
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }
 
 NTSTATUS FRegistryCreateKeyRules::ApplyIsolationProcessRule(FDriverContext& Context, const FRegistryOperationContext& Operation) noexcept
 {
-	UNREFERENCED_PARAMETER(Context);
-	UNREFERENCED_PARAMETER(Operation);
+	CORE_UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(Operation);
 	return STATUS_SUCCESS;
 }

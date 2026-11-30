@@ -21,7 +21,7 @@ namespace Argus::Graph
 template <>
 struct TIsTriviallyRelocatable<Argus::Graph::FPGraphNode>
 {
-    // The owner contains only a node pointer; relocation transfers ownership.
+    // The owner contains one node pointer; its empty deleter has no state.
     static constexpr bool Value = true;
 };
 
@@ -60,6 +60,16 @@ namespace Argus::Graph
         {
             using FValue = typename TRemoveCVReference<T>::Type;
             return CreateNodeImpl<TLiteralNode<FValue>>(OutNodeId, OutGraphNode, MoveTempIfPossible(Value));
+        }
+
+        // External inputs have one parameter node per zero-based index. The
+        // compiler requires indices to be unique and contiguous from zero.
+        template <typename T>
+        NODISCARD FORCEINLINE bool CreateNodeParameter(uint32 ParameterIndex, uint32& OutNodeId,
+            FPGraphNodeBase<EPoolType::NonPaged>*& OutGraphNode) noexcept
+        {
+            using FValue = typename TRemoveCVReference<T>::Type;
+            return CreateNodeImpl<TParameterNode<FValue>>(OutNodeId, OutGraphNode, ParameterIndex);
         }
 
         // Target-first argument order matches ConnectNodeFromLiteralBy.
@@ -221,17 +231,14 @@ namespace Argus::Graph
 
             ConstructItem(NewNode, NextNodeId, Forward<ArgsType>(Args)...);
 
-            // TODO: Verify that the base pointer equals NewNode before a stateless deleter frees it.
-            using FConcreteNode = TUniquePtr<NodeType, EPoolType::NonPaged, ESPMode::ThreadSafe>;
-            FConcreteNode ConcreteOwner(NewNode);
+            FPGraphNode Owner(NewNode, FGraphNodeDeleter{});
             if (!TGraphNodeBuilder<NodeType>::Build(*NewNode))
             {
                 return false;
             }
 
-            FPGraphNode Owner(MoveTemp(ConcreteOwner));
             FPGraphNodeBase<EPoolType::NonPaged>* NodeView = Owner.Get();
-            if (Nodes.Push(FPGraphNode(MoveTemp(Owner))) == INDEX_NONE)
+            if (Nodes.Push(MoveTemp(Owner)) == INDEX_NONE)
             {
                 return false;
             }

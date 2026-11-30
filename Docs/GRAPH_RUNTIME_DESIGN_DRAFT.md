@@ -5,10 +5,10 @@ Status: design only. No implementation is implied by this document.
 ## Confirmed direction
 
 - A graph represents one expression or rule as typed nodes connected by input and output pins. It is a directed acyclic data-flow graph; a tree is a special case.
-- `FNodeBase` contains the common node identity and pin interface. The node families are `TLiteralNode<T>`, `TFunctionNode<Fn>`, and `TOperatorNode<Op>`.
+- `FNodeBase` contains the common node identity and pin interface. The node families are `TLiteralNode<T>`, `TParameterNode<T>`, `TFunctionNode<Fn>`, and `TOperatorNode<Op>`.
 - `Fn` is a C++ template argument known when the kernel binary is built. Runtime graph compilation selects only pre-registered node kinds; it does not create or compile new C++ functions.
 - A function node's pin count may differ between functions, but each `TFunctionNode<Fn>` has a fixed signature. Its input types and count come from `TFunctionTraits<decltype(Fn)>`; its output type comes from the return type. Instance-specific variadic pins are outside the first version.
-- A literal node has no input pins and one output pin of type `T`. An operator node uses a fixed schema selected by `Op`. `And`, `Or`, and `Not` are the first operators.
+- A literal or parameter node has no input pins and one output pin of type `T`. Parameter nodes identify explicit external inputs by zero-based index; every function/operator input still requires a connection. An operator node uses a fixed schema selected by `Op`. `And`, `Or`, and `Not` are the first operators.
 - `FGraph` owns nodes and edges. No shared ownership is needed between nodes: edges use IDs, and the graph owns every node until all users of its compiled form have finished.
 
 ## Node lifetime and execution

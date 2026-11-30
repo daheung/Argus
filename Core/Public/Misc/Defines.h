@@ -133,6 +133,26 @@
 #ifndef UNREFERENCED_PARAMETER
     #define UNREFERENCED_PARAMETER(Param) ((void)(Param))
 #endif
+#ifndef CORE_UNREFERENCED_PARAMETER
+    // Q1. Why use CORE_UNREFERENCED_PARAMETER to mark an unused parameter?
+    //
+    // A1. In the minifilter's pre-create callback, the WDK macro expanded
+    // to (Filter). FMinifilter contained volatile members, and MSVC copied
+    // the entire 0x3A80-byte object onto the kernel stack when evaluating
+    // that expression. A later call exhausted the remaining stack space.
+    // Although FMinifilter deletes both its copy constructor and its copy
+    // assignment operator, evaluating (Filter) invoked neither. MSVC emitted
+    // the stack copy directly as a block of byte moves (rep movsb).
+    // The CORE_ prefix keeps this definition independent of WDK headers.
+
+    // Q2. Why use sizeof(__builtin_addressof(Param))?
+    //
+    // A2. sizeof leaves its operand unevaluated, so marking Param as used
+    // generates no read or copy of the object. __builtin_addressof bypasses
+    // any overloaded operator& and yields a pointer. Only the pointer size
+    // is needed, so Param can also be a reference to a forward-declared type.
+    #define CORE_UNREFERENCED_PARAMETER(Param) ((void)sizeof(__builtin_addressof(Param)))
+#endif
 
 /** 
  * @brief Any id set to this should be considered invalid,

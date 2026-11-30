@@ -10,13 +10,13 @@ public:
 	static constexpr ESPMode Mode = InMode;
 
 public:
-	FORCEINLINE TKrnlSharedPtr()
+	FORCEINLINE explicit TKrnlSharedPtr()
 		: Object(nullptr)
 		, SharedReferenceCount()
 	{
 	}
 
-	FORCEINLINE TKrnlSharedPtr(TKrnlSharedPtr const& InSharedPtr)
+	FORCEINLINE explicit TKrnlSharedPtr(TKrnlSharedPtr const& InSharedPtr)
 		: Object(InSharedPtr.Object)
 		, SharedReferenceCount(InSharedPtr.SharedReferenceCount)
 	{
@@ -241,13 +241,13 @@ public:
 	constexpr static ESPMode Mode = InMode;
 
 public:
-	FORCEINLINE TKrnlWeakPtr()
+	FORCEINLINE explicit TKrnlWeakPtr()
 		: Object(nullptr)
 		, WeakReferenceCount()
 	{
 	}
 
-	FORCEINLINE TKrnlWeakPtr(TKrnlWeakPtr const& InWeakPtr)
+	FORCEINLINE explicit TKrnlWeakPtr(TKrnlWeakPtr const& InWeakPtr)
 		: Object(InWeakPtr.Object)
 		, WeakReferenceCount(InWeakPtr.WeakReferenceCount)
 	{
@@ -604,7 +604,7 @@ public:
 	TKrnlUniquePtr(TKrnlUniquePtr const&) = delete;
 	TKrnlUniquePtr& operator=(TKrnlUniquePtr const&) = delete;
 
-	FORCEINLINE TKrnlUniquePtr(TKrnlUniquePtr&& Other) noexcept
+	FORCEINLINE explicit TKrnlUniquePtr(TKrnlUniquePtr&& Other) noexcept
 		: FDeleterHolder(DeleterType(MoveTemp(Other.GetDeleter())))
 		, Object(Other.Object)
 	{
@@ -650,12 +650,35 @@ public:
 		return *this;
 	}
 
-	FORCEINLINE ObjectType* Get() const noexcept { return Object; }
-	FORCEINLINE DeleterType& GetDeleter() noexcept { return FDeleterHolder::GetDeleter(); }
-	FORCEINLINE ObjectType* operator->() const noexcept { return Object; }
-	FORCEINLINE explicit operator bool() const noexcept { return Object != nullptr; }
-	FORCEINLINE bool IsValid() const noexcept { return Object != nullptr; }
-	FORCEINLINE bool IsUnique() const noexcept { return Object != nullptr; }
+	FORCEINLINE ObjectType* Get() const noexcept 
+	{ 
+		return Object; 
+	}
+	
+	FORCEINLINE DeleterType& GetDeleter() noexcept 
+	{ 
+		return FDeleterHolder::GetDeleter(); 
+	}
+	
+	FORCEINLINE ObjectType* operator->() const noexcept 
+	{ 
+		return Object; 
+	}
+	
+	FORCEINLINE explicit operator bool() const noexcept
+	{ 
+		return Object != nullptr; 
+	}
+
+	FORCEINLINE bool IsValid() const noexcept 
+	{ 
+		return Object != nullptr; 
+	}
+	
+	FORCEINLINE bool IsUnique() const noexcept 
+	{ 
+		return Object != nullptr; 
+	}
 
 	FORCEINLINE void Reset() noexcept
 	{
@@ -676,8 +699,12 @@ private:
 
 	template <EPoolType InPoolType, typename T, typename... ArgsType>
 	friend TKrnlUniquePtr<T, InPoolType> MakeUnique(ArgsType&&... Args) noexcept;
-	template <class, EPoolType, ESPMode, class> friend class TKrnlUniquePtr;
-	template <class, EPoolType, ESPMode> friend class TKrnlSharedPtr;
+	
+	template <class, EPoolType, ESPMode, class> 
+	friend class TKrnlUniquePtr;
+	
+	template <class, EPoolType, ESPMode> 
+	friend class TKrnlSharedPtr;
 
 	ObjectType* Object = nullptr;
 };
@@ -700,7 +727,6 @@ template< class ObjectTypeA, class ObjectTypeB, EPoolType PoolType, ESPMode Mode
 	return InSharedPtrA.Get() != InSharedPtrB.Get();
 }
 
-
 template <typename ObjectTypeA, EPoolType PoolType, ESPMode Mode>
 [[nodiscard]] FORCEINLINE bool operator==(TKrnlSharedPtr<ObjectTypeA, PoolType, Mode> const& InSharedPtrA, TYPE_OF_NULLPTR) noexcept
 {
@@ -712,7 +738,6 @@ template <typename ObjectTypeA, EPoolType PoolType, ESPMode Mode>
 {
 	return InSharedPtrA.IsValid();
 }
-
 
 template <typename ObjectTypeA, EPoolType PoolType, ESPMode Mode>
 [[nodiscard]] FORCEINLINE bool operator==(TYPE_OF_NULLPTR, TKrnlSharedPtr<ObjectTypeA, PoolType, Mode> const& InSharedPtrB) noexcept
@@ -726,7 +751,6 @@ template <typename ObjectTypeA, EPoolType PoolType, ESPMode Mode>
 	return InSharedPtrB.IsValid();
 }
 
-
 template <typename ObjectTypeA, typename ObjectTypeB, EPoolType PoolType, ESPMode Mode>
 [[nodiscard]] FORCEINLINE bool operator==(TKrnlSharedPtr<ObjectTypeA, PoolType, Mode> const& InSharedPtrA, TKrnlWeakPtr<ObjectTypeB, PoolType, Mode> const& InWeakPtrB) noexcept
 {
@@ -738,7 +762,6 @@ template <typename ObjectTypeA, typename ObjectTypeB, EPoolType PoolType, ESPMod
 {
 	return InSharedPtrA.Get() != InWeakPtrB.ToSharedPtr().Get();
 }
-
 
 #if 0 // Comparison with the old reference-counted UniquePtr.
 template <typename ObjectTypeA, typename ObjectTypeB, EPoolType PoolType, ESPMode Mode>
@@ -786,7 +809,7 @@ NODISCARD FORCEINLINE TKrnlUniquePtr<T, PoolType> MakeUnique(ArgsType&&... Args)
 		return {};
 	}
 
-	ConstructItem(Object, Forward<ArgsType>(Args)...);
+	ConstructItem<T>(Object, Forward<ArgsType>(Args)...);
 	return TKrnlUniquePtr<T, PoolType>(Object);
 }
 
@@ -799,6 +822,6 @@ NODISCARD FORCEINLINE TKrnlSharedPtr<T, PoolType> MakeShared(ArgsType&&... Args)
 		return {};
 	}
 
-	ConstructItem(Object, Forward<ArgsType>(Args)...);
+	ConstructItem<T>(Object, Forward<ArgsType>(Args)...);
 	return TKrnlSharedPtr<T, PoolType>(Object);
 }

@@ -117,7 +117,7 @@ public:
 		//	
 		//return true;
 
-		UNREFERENCED_PARAMETER(Rule);
+		CORE_UNREFERENCED_PARAMETER(Rule);
 		return false;
 	}
 
@@ -125,7 +125,7 @@ public:
 	template <typename Predicate>
 	NODISCARD FORCEINLINE uint32 UnregisterRules(Predicate&& Pred) noexcept
 	{
-		UNREFERENCED_PARAMETER(Pred);
+		CORE_UNREFERENCED_PARAMETER(Pred);
 		return 0;
 	}
 

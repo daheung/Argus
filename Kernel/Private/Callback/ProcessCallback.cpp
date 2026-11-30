@@ -12,8 +12,8 @@ void FProcessCallback::OnProcessCreateNotify(PEPROCESS Process, HANDLE ProcessId
 
 void FProcessCallback::OnProcessExitNotify(PEPROCESS Process, HANDLE ProcessId)
 {
-	UNREFERENCED_PARAMETER(Process);
-	UNREFERENCED_PARAMETER(ProcessId);
+	CORE_UNREFERENCED_PARAMETER(Process);
+	CORE_UNREFERENCED_PARAMETER(ProcessId);
 }
 
 void FProcessCallback::ApplyRule(
@@ -23,6 +23,23 @@ void FProcessCallback::ApplyRule(
 	PPS_CREATE_NOTIFY_INFO CreateInfo, 
 	Argus::Notify::FProcessNotifyPolicy& ProcessPolicy) noexcept
 {
+	const PCUNICODE_STRING ImageFileName = CreateInfo->FileOpenNameAvailable ? CreateInfo->ImageFileName : nullptr;
+	const PCUNICODE_STRING CommandLine = CreateInfo->CommandLine;
+
+	const FSecurityManager& SecurityManager = Context.GetSecurityManager();
+	const uint32 RuleIndex = SecurityManager.Evaluate<Argus::Policy::EEventType::ProcessCreate>(ImageFileName, CommandLine);
+
+	const bool bMatchRules = RuleIndex != static_cast<uint32>(INDEX_NONE);
+	if (bMatchRules)
+	{
+		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "info", "fastpath_match",
+			"pid=%u rule_index=%u\n", HandleToULong(ProcessId), RuleIndex);
+
+		ProcessPolicy.PolicyRole   = Argus::Policy::EPolicyRole::None;
+		ProcessPolicy.PolicyStatus = Argus::Policy::EPolicyStatus::AccessBlocked;
+		return;
+	}
+
 	FProcessCreateRules::ApplyRule(Context, Process, ProcessId, CreateInfo, ProcessPolicy);
 }
 
@@ -33,7 +50,7 @@ void FProcessCallback::FProcessCreateRules::ApplyRule(
 	PPS_CREATE_NOTIFY_INFO CreateInfo, 
 	Argus::Notify::FProcessNotifyPolicy& ProcessPolicy) noexcept
 {
-	UNREFERENCED_PARAMETER(Process);
+	CORE_UNREFERENCED_PARAMETER(Process);
 
 	PEPROCESS CreatorProcess = nullptr;
 	const NTSTATUS LookupStatus = PsLookupProcessByProcessId(CreateInfo->CreatingThreadId.UniqueProcess, &CreatorProcess);
@@ -66,7 +83,7 @@ void FProcessCallback::FProcessCreateRules::ApplyIsolationProcessRule(
 	PPS_CREATE_NOTIFY_INFO CreateInfo,
 	Argus::Notify::FProcessNotifyPolicy& ProcessPolicy) noexcept
 {
-	UNREFERENCED_PARAMETER(ProcessId);
+	CORE_UNREFERENCED_PARAMETER(ProcessId);
 	
 	ProcessPolicy.PolicyRole = Argus::Policy::EPolicyRole::IsolatedProcess;
 
@@ -87,8 +104,8 @@ void FProcessCallback::FProcessCreateRules::ApplyIsolationProcessRule(
 
 void FProcessCallback::FProcessCreateRules::ApplyProtectedProcessRule(FDriverContext& Context, PEPROCESS CreatorProcess, HANDLE ProcessId, PPS_CREATE_NOTIFY_INFO CreateInfo) noexcept
 {
-	UNREFERENCED_PARAMETER(Context);
-	UNREFERENCED_PARAMETER(CreatorProcess);
-	UNREFERENCED_PARAMETER(ProcessId);
-	UNREFERENCED_PARAMETER(CreateInfo);
+	CORE_UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(CreatorProcess);
+	CORE_UNREFERENCED_PARAMETER(ProcessId);
+	CORE_UNREFERENCED_PARAMETER(CreateInfo);
 }

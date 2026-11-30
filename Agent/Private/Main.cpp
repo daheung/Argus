@@ -37,8 +37,8 @@ namespace
 	constexpr size_t FltInitialBufferBytes = 64u * 1024u;
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
-	constexpr uint32 AgentMinorVersion = 3;
-	constexpr uint32 AgentPatchVersion = 0;
+	constexpr uint32 AgentMinorVersion = 4;
+	constexpr uint32 AgentPatchVersion = 8;
 	constexpr WCHAR ProtectedExecutableName[] = L"maruexe.local.exe";
 	constexpr WCHAR AgentServiceName[] = L"ArgusAgent";
 	std::atomic<HANDLE> GStopEvent{ nullptr };
@@ -643,13 +643,16 @@ namespace
 		return true;
 	}
 
-	bool ParseFltCreateBatch(const uint8* Buffer, size_t BytesReturned,
+	bool ParseFltOperationBatch(const uint8* Buffer, size_t BytesReturned,
 		const Argus::DeviceControl::FFltIrpOperationRP& Request,
 		Argus::DeviceControl::FFltIrpOperationHeader& Header,
-		std::vector<Argus::DeviceControl::FFltIrpCreateOperationRecord>& Records)
+		std::vector<Argus::DeviceControl::FFltIrpCreateOperationRecord>& Records,
+		std::vector<Argus::DeviceControl::FFltIrpReadOperationRecord>& Reads)
 	{
 		using FHeader = Argus::DeviceControl::FFltIrpOperationHeader;
 		using FRecord = Argus::DeviceControl::FFltIrpCreateOperationRecord;
+		using FRead = Argus::DeviceControl::FFltIrpReadOperationRecord;
+		using EOperation = Argus::Policy::EMinifilterPolicyOperationFlags;
 		if (BytesReturned < sizeof(FHeader))
 		{
 			return false;
@@ -660,7 +663,8 @@ namespace
 			Header.TotalCount > Request.CurRecordCount ||
 			Header.NextRecordCount > Request.NextRecordCount ||
 			(Header.NextRecordCount == 0) != (Header.NextRecordBytes == 0) ||
-			Header.NextRecordBytes < static_cast<uint64>(Header.NextRecordCount) * sizeof(FRecord))
+			Header.NextRecordBytes < static_cast<uint64>(Header.NextRecordCount) *
+				(static_cast<bool>(Request.OperationFlgs & EOperation::Read) ? sizeof(FRead) : sizeof(FRecord)))
 		{
 			return false;
 		}
@@ -668,6 +672,32 @@ namespace
 		size_t Offset = sizeof(FHeader);
 		while (Offset < BytesReturned)
 		{
+			EOperation Operation{};
+			if (BytesReturned - Offset < sizeof(Operation) || Records.size() + Reads.size() >= Header.TotalCount)
+			{
+				return false;
+			}
+			std::memcpy(&Operation, Buffer + Offset, sizeof(Operation));
+			if (!static_cast<bool>(Request.OperationFlgs & Operation))
+			{
+				return false;
+			}
+			if (Operation == EOperation::Read)
+			{
+				if (BytesReturned - Offset < sizeof(FRead))
+				{
+					return false;
+				}
+				FRead Read{};
+				std::memcpy(&Read, Buffer + Offset, sizeof(Read));
+				if (Read.PaddingBytes != 0) // The fixed READ record already ends on the alignment boundary.
+				{
+					return false;
+				}
+				Reads.push_back(Read);
+				Offset += sizeof(Read);
+				continue;
+			}
 			if (BytesReturned - Offset < sizeof(FRecord))
 			{
 				return false;
@@ -704,7 +734,7 @@ namespace
 			Records.push_back(Record);
 			Offset = NextOffset;
 		}
-		return Offset == BytesReturned && Records.size() == Header.TotalCount;
+		return Offset == BytesReturned && Records.size() + Reads.size() == Header.TotalCount;
 	}
 
 	std::string FormatFltString(const uint8* Buffer, const Argus::DeviceControl::FStringDescriptor& String,
@@ -745,6 +775,21 @@ namespace
 			FltStringStatusName(Record.FilePathNameStatus), Path.c_str(),
 			FltStringStatusName(Record.CompletionVolumeNameStatus), CompletionVolume.c_str(),
 			FltStringStatusName(Record.CompletionFilePathNameStatus), CompletionPath.c_str());
+	}
+
+	void LogFltReadRecord(const Argus::DeviceControl::FFltIrpReadOperationRecord& Record)
+	{
+		const std::string CompletionAt = Record.bIsCompletionRead ? FormatTime(Record.CompletionObservedAt) : "<none>";
+		Log(stdout, Record.ObservedAt, "AUDIT", "file.read",
+			"pid=%u tid=%u mode=%u handle_context=%llu read_id=%llu offset=%lld requested=%u fast_io=%u paging=%u "
+			"generated=%u reissued=%u observed_count=%u completed=%u completion_at=%s status=0x%08X information=%llu",
+			Record.RequestorPid, Record.RequestorTid, static_cast<unsigned>(Record.ProcessorMode),
+			static_cast<unsigned long long>(Record.OperationId), static_cast<unsigned long long>(Record.OperationReadId),
+			static_cast<long long>(Record.ByteOffset),
+			Record.RequestedBytes, static_cast<unsigned>(Record.bIsFastIo), static_cast<unsigned>(Record.bIsPagingIo),
+			static_cast<unsigned>(Record.bIsMinifilterGeneratedIo), static_cast<unsigned>(Record.bIsReissued),
+			Record.InternalObservedReadCount, static_cast<unsigned>(Record.bIsCompletionRead), CompletionAt.c_str(),
+			Record.CompletionStatus, static_cast<unsigned long long>(Record.CompletionInformation));
 	}
 
 	const char* ProcessPolicyRoleName(Argus::Policy::EPolicyRole Role) noexcept
@@ -882,7 +927,7 @@ static bool LoadAndRegisterRules(HANDLE Device, const std::wstring& Path, bool E
 		Log(stderr, 0, "WARN", "rules.rejected", "reason=\"%s\"", Rejection.c_str());
 	if (Loaded.Rules.empty()) return !Explicit;
 	size_t Registered = 0;
-	// Version 1 sends one rule and its operation records per IOCTL; the acknowledgement describes that rule.
+	// Each IOCTL sends one rule and its operation records; the acknowledgement describes that rule.
 	for (const auto& Rule : Loaded.Rules)
 	{
 		std::vector<uint8_t> Request;
@@ -1317,6 +1362,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				break;
 			}
 		}
+		bool bPollAgainImmediately = false;
 		for (int32 Batch = 0; Batch < MaxBatchesPerPoll && !IsStopRequested(StopEvent); ++Batch)
 		{
 			Argus::DeviceControl::FFltIrpOperationRP Request{
@@ -1324,6 +1370,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				static_cast<uint32>(SlotsPerRequest), static_cast<uint32>(SlotsPerRequest),
 				0, Argus::Policy::EMinifilterPolicyOperationFlags::Create
 			};
+			Request.OperationFlgs |= Argus::Policy::EMinifilterPolicyOperationFlags::Read;
 			DWORD BytesReturned = 0;
 			if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeFltGetIRPOperations,
 				&Request, static_cast<DWORD>(sizeof(Request)),
@@ -1349,7 +1396,8 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 
 			Argus::DeviceControl::FFltIrpOperationHeader Header{};
 			std::vector<Argus::DeviceControl::FFltIrpCreateOperationRecord> Records;
-			if (!ParseFltCreateBatch(FltBuffer.data(), BytesReturned, Request, Header, Records))
+			std::vector<Argus::DeviceControl::FFltIrpReadOperationRecord> Reads;
+			if (!ParseFltOperationBatch(FltBuffer.data(), BytesReturned, Request, Header, Records, Reads))
 			{
 				Log(stderr, 0, "ERROR", "ioctl.get_flt_irp_failed",
 					"reason=invalid_payload bytes=%lu", BytesReturned);
@@ -1359,6 +1407,10 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 			for (const auto& Record : Records)
 			{
 				LogFltCreateRecord(FltBuffer.data(), Record);
+			}
+			for (const auto& Read : Reads)
+			{
+				LogFltReadRecord(Read);
 			}
 			if (!bHasFltDropCount)
 			{
@@ -1387,7 +1439,8 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 			{
 				break;
 			}
-			if (Records.empty())
+			bPollAgainImmediately = Batch + 1 == MaxBatchesPerPoll;
+			if (Records.empty() && Reads.empty())
 			{
 				if (FltBuffer.size() == FltMaxBufferBytes)
 				{
@@ -1400,6 +1453,10 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				const size_t DoubledSize = FltBuffer.size() * 2;
 				FltBuffer.resize(DoubledSize < FltMaxBufferBytes ? DoubledSize : FltMaxBufferBytes);
 			}
+		}
+		if (bPollAgainImmediately)
+		{
+			continue;
 		}
 		if (StopEvent != nullptr)
 		{

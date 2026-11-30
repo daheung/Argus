@@ -58,17 +58,17 @@ struct TChar :
 		return (CharType)(ToUnsigned(Char) + (((uint32)Char - (uint32)'A' < 26u) << 5));
 	}
 
-	static bool IsUpper(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsLower(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsAlpha(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsGraph(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsPrint(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsPunct(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsAlnum(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsDigit(CharType Char)		{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsHexDigit(CharType Char)	{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsWhitespace(CharType Char)	{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
-	static bool IsControl(CharType Char)	{ UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsUpper(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsLower(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsAlpha(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsGraph(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsPrint(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsPunct(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsAlnum(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsDigit(CharType Char)		{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsHexDigit(CharType Char)	{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsWhitespace(CharType Char)	{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
+	static bool IsControl(CharType Char)	{ CORE_UNREFERENCED_PARAMETER(Char); static_assert(sizeof(CharType) == 0, "Not supported."); return false; }
 
 	static constexpr FORCEINLINE uint32 ToUnsigned(CharType Char)
 	{

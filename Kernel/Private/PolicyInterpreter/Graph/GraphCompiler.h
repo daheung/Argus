@@ -1,420 +1,237 @@
 #pragma once
 
 #include "Kernel/Public/Misc/KernelTypes.h"
+#include "Kernel/Public/Containers/KrnlArray.h"
 #include "Kernel/Private/PolicyInterpreter/Graph.h"
 #include "Kernel/Private/PolicyInterpreter/Graph/GraphExecutionContext.h"
 
 namespace Argus::Graph
 {
-	class FPGraph;
+    enum class EPGraphCompileStatus : uint8
+    {
+        Success,
+        InvalidGraph,
+        AllocationFailed,
+        LimitExceeded,
+        NotImplemented,
+    };
 
-	enum class EPGraphCompileStatus : uint8
-	{
-		Success,
-		InvalidGraph,
-		//InvalidOperator,
-		AllocationFailed,
-		LimitExceeded,
-		NotImplemented,
-	};
+    enum class EPGraphOrderType : uint8
+    {
+        PreOrder,
+        InOrder,
+        PostOrder
+    };
 
-	class FPGraphCompiler
-	{
-	public:
-		/**
-		 * @brief Compiles an FPGraph into bytecode and prepares its execution context.
-		 *
-		 * Before returning Success, validate node and pin schemas, connections,
-		 * required inputs, the single result root, and acyclic dependencies. Reject
-		 * invalid literals or function data and enforce graph and storage limits.
-		 * Emit instructions in dependency order so each input value is available
-		 * before its consumer executes.
-		 *
-		 * On success, OutExecutableGraph owns the bytecode, constants, and value
-		 * slot layout needed for execution. OutExecutableGraphContext owns the
-		 * temporary value storage allocated for that layout and is initialized for
-		 * OutExecutableGraph. The source Graph is not modified and need only remain
-		 * valid during compilation. OutExecutableGraph must outlive its context;
-		 * concurrent executions require separate contexts.
-		 *
-		 * On failure, leave both output objects unchanged. The caller must not
-		 * modify Graph concurrently with compilation.
-		 *
-		 * @param Graph Source graph to compile.
-		 * @param OutExecutableGraph Receives the independently owned bytecode and
-		 *        execution layout on success.
-		 * @param OutExecutableGraphContext Receives temporary value storage
-		 *        initialized for OutExecutableGraph on success.
-		 * @return Success, InvalidGraph, AllocationFailed, LimitExceeded, or NotImplemented.
-		 * @warning Bytecode generation and context initialization are not implemented yet.
-		 */
-		static EPGraphCompileStatus Compile(const FPGraph& Graph, FPExecutableGraph& OutExecutableGraph, FPExecutableGraphContext& OutExecutableGraphContext) noexcept;
+    class FPGraphCompiler
+    {
+    public:
+        // Bounds also limit compilation work and temporary nonpaged allocations.
+        static constexpr int32 MaxNodes = 8192;
+        static constexpr int32 MaxConnections = 16384;
+        static constexpr int32 MaxInputPins = 16384;
 
-	private:
-		using FNode = FPGraphNodeBase<EPoolType::NonPaged>;
+        /**
+         * Validates the graph and returns every node ID in dependency order.
+         * Input pins are visited in index order; a shared dependency appears once.
+         * On failure, OutNodeIds is unchanged. A DAG order needs value slots and
+         * is not necessarily a postfix stack program.
+         */
+        static EPGraphCompileStatus BuildExecutionOrder(
+            const FPGraph& Graph, TNonPageArray<uint32>& OutNodeIds) noexcept;
 
-		static bool IsRoot(const FPGraph& Graph, const FNode& Node) noexcept
-		{
-			for (int32 Index = 0; Index < Graph.Connections.Num(); ++Index)
-			{
-				if (static_cast<uint32>(Graph.Connections[Index].From >> 32) == Node.GetNodeId())
-				{
-					return false;
-				}
-			}
-			return true;
-		}
+        /**
+         * Validates the source graph before bytecode generation. Bytecode,
+         * constants, and execution context creation are not implemented yet.
+         * Both output objects remain unchanged on failure.
+         */
+        static EPGraphCompileStatus Compile(
+            const FPGraph& Graph,
+            FPExecutableGraph& OutExecutableGraph,
+            FPExecutableGraphContext& OutExecutableGraphContext) noexcept;
 
-		static bool IsLeaf(const FPGraph& Graph, const FNode& Node) noexcept
-		{
-			for (int32 Index = 0; Index < Graph.Connections.Num(); ++Index)
-			{
-				if (static_cast<uint32>(Graph.Connections[Index].To >> 32) == Node.GetNodeId())
-				{
-					return false;
-				}
-			}
-			return true;
-		}
+    private:
+        using FNode = FPGraphNodeBase<EPoolType::NonPaged>;
 
-		// Returns the first node with no incoming connections.
-		static bool FindLeaf(const FPGraph& Graph, const FNode*& OutLeaf, bool* bOutInvalidGraph = nullptr) noexcept
-		{
-			OutLeaf = nullptr;
-			const FNode* Root = nullptr;
-			const bool bRootFound = FindRoot(Graph, Root);
-			if (!bRootFound)
-			{
-				return false;
-			}
-			if (Root == nullptr)
-			{
-				return false;
-			}
+        struct FCheckedGraph
+        {
+            uint32 RootId = 0;
+            uint32 ParameterCount = 0;
+            TNonPageArray<uint32> InputOffsets;
+            TNonPageArray<uint32> Sources;
+        };
 
-			const auto FindChildFunc = [&Graph](const FNode* const Node, bool bInExceptLiteralNode, const FNode*& OutChild, bool* bOutIsInvalidGraph = nullptr) -> bool
-			{
-				bool bSawUnconnectedInput = false;
-				bool bHasChild = false;
-				const uint32 InputPinCount = Node->GetInputPinCount();
-				for (uint32 Index = 0; Index < InputPinCount; ++Index)
-				{
-					FPGraphNodePin InputPin;
-					const bool bInvalidPin = !Node->GetInputPin(Index, InputPin);
-					if (bInvalidPin)
-					{
-						// Node의 상태가 유효하지 않음 (TOCTOU 가능성 존재)
-						if (bOutIsInvalidGraph)
-						{
-							*bOutIsInvalidGraph = true;
-						}
+        // Assumes FPGraph contains no cycles. Validates pins, connections,
+        // required inputs, contiguous parameter indices, and one Boolean result.
+        static EPGraphCompileStatus CheckGraph(
+            const FPGraph& Graph, FCheckedGraph& OutChecked) noexcept;
 
-						return false;
-					}
+        static FORCEINLINE const FNode* FindParent(const FPGraph& Graph, const FNode* Node) noexcept
+        {
+            if (Node == nullptr)
+            {
+                return nullptr;
+            }
 
-					const uint64 ChildPin = Graph.FindOutputPinId(InputPin.PinId);
-					if (ChildPin != INDEX_NONE)
-					{
-						// An input may be left open only after all connected inputs.
-						if (bSawUnconnectedInput)
-						{
-							if (bOutIsInvalidGraph)
-							{
-								*bOutIsInvalidGraph = true;
-							}
-							return false;
-						}
+            if (Node->GetInputPinCount() != 1)
+            {
+                return nullptr;
+            }
 
-						const FNode* ChildNode = Graph.FindNode(static_cast<uint32>(ChildPin >> 32));
-						if (ChildNode == nullptr)
-						{
-							// Child Pin은 존재하는데, Pin을 소유하고 있는 Node가 존재하지 않음
-							CORE_CHECK(false);
+            FPGraphNodePin OutputPin{};
+            const bool bValidOutputPin = Node->GetOutputPin(0, OutputPin);
+            if (!bValidOutputPin)
+            {
+                return nullptr;
+            }
 
-							if (bOutIsInvalidGraph)
-							{
-								*bOutIsInvalidGraph = true;
-							}
+            const uint64 ParentPin = Graph.FindInputPinId(OutputPin.PinId);
+            if (ParentPin == INDEX_NONE)
+            {
+                return nullptr;
+            }
 
-							// Child Id가 존재하기 때문에 true 반환
-							return true;
-						}
+            const uint32 ParentNode = static_cast<uint32>(ParentPin >> 32);
+            return Graph.FindNode(ParentNode);
+        }
 
-						if (bInExceptLiteralNode && ChildNode->GetNodeType() == EPGNodeType::Literal)
-						{
-							continue;
-						}
-						else
-						{
-							if (OutChild == nullptr)
-							{
-								OutChild = ChildNode;
-							}
+        static FORCEINLINE const FNode* FindRoot(const FPGraph& Graph, bool& bOutIsParamNode) noexcept
+        {
+            const FNode* Root = nullptr;
+            bool bHasRoot = false;
+            bool bHasOutParamater = false;
 
-							bHasChild = true;
-						}
-					}
-					else
-					{
-						bSawUnconnectedInput = true;
-					}
-				}
+            for (int32 Index = 0; Index < Graph.Nodes.Num(); ++Index)
+            {
+                const FNode* Node = Graph.Nodes[Index].Get();
+                if (Node == nullptr)
+                {
+                    return nullptr;
+                }
 
-				return bHasChild;
-			};
+                FPGraphNodePin OutputPin{};
+                const bool bIsPinConnected = Node->GetOutputPin(0, OutputPin);
+                if (!bIsPinConnected)
+                {
+                    if (bHasRoot)
+                    {
+                        return nullptr;
+                    }
 
-			const FNode* Node = Root;
-			const FNode* ChildNode = nullptr;
-			while (true)
-			{
-				bool bIsInvalidGraph = false;
-				const bool bFoundChild = FindChildFunc(Node, true, ChildNode, &bIsInvalidGraph);
-				if (bIsInvalidGraph)
-				{
-					if (bOutInvalidGraph)
-					{
-						*bOutInvalidGraph = true;
-					}
+                    Root = Node;
+                    bHasRoot = true;
+                    bHasOutParamater = Node->GetNodeType() == EPGNodeType::Parameter;
+                }
+            }
 
-					return false;
-				}
+            bOutIsParamNode = bHasOutParamater;
+            return Root;
+        }
 
-				if (!bFoundChild)
-				{
-					const bool bFoundLiteral = FindChildFunc(Node, false, ChildNode, &bIsInvalidGraph);
-					if (bFoundLiteral)
-					{
-						OutLeaf = ChildNode;
-					}
-					else
-					{
-						OutLeaf = Node;
-					}
+        // HasConsumer is indexed by NodeId - 1 and contains one entry per node.
+        // A valid expression graph has exactly one unused output: the root.
+        static bool FindRoot(const FPGraph& Graph, const TNonPageArray<uint8>& HasConsumer, uint32& OutRootId) noexcept;
 
-					return true;
-				}
+        // Iterator receives each node and the graph; false means a null node.
+        template <typename IteratorType>
+        static FORCEINLINE bool ForEach(const FPGraph& Graph, IteratorType&& Iterator) noexcept
+        {
+            for (int32 Index = 0; Index < Graph.Nodes.Num(); ++Index)
+            {
+                const FNode* Node = Graph.Nodes[Index].Get();
+                if (Node == nullptr)
+                {
+                    return false;
+                }
 
-				Node = ChildNode;
-				ChildNode = nullptr;
-			}
+                ::Invoke(Iterator, Node, Graph);
+            }
 
-			return false;
-		}
+            return true;
+        }
 
-		// Follows the lowest connected input pin at each node. Literal nodes have no special priority.
-		static bool FindLeafByInputPinOrder(const FPGraph& Graph, const FNode*& OutLeaf, bool* bOutInvalidGraph = nullptr) noexcept
-		{
-			OutLeaf = nullptr;
-			if (bOutInvalidGraph)
-			{
-				*bOutInvalidGraph = false;
-			}
+        // Postorder visits each DAG node once. Parent is the first consumer
+        // reached by the walk; the root has no parent.
+        // IteratorType = [...](const FNode* Node, const FNode* Parent, const FPGraph& Graph) -> void { ...; }
+        template <EPGraphOrderType OrderType, typename IteratorType>
+        static FORCEINLINE bool ForEachOrder(const FPGraph& Graph, IteratorType&& Iterator) noexcept
+        {
+            if constexpr (OrderType != EPGraphOrderType::PostOrder)
+            {
+                return false;
+            }
+            else
+            {
+                FCheckedGraph Checked;
+                if (CheckGraph(Graph, Checked) != EPGraphCompileStatus::Success)
+                {
+                    return false;
+                }
 
-			const auto FailInvalidGraph = [bOutInvalidGraph]() noexcept -> bool
-			{
-				if (bOutInvalidGraph)
-				{
-					*bOutInvalidGraph = true;
-				}
-				return false;
-			};
+                struct FFrame
+                {
+                    uint32 NodeIndex;
+                    uint32 NextInput;
+                    const FNode* Parent;
+                };
 
-			const FNode* Node = nullptr;
-			if (!FindRoot(Graph, Node))
-			{
-				return FailInvalidGraph();
-			}
+                const int32 NodeCount = Graph.Nodes.Num();
+                TNonPageArray<uint8> State;
+                TNonPageArray<FFrame> Frames;
+                if (State.Initialize(NodeCount) != EContainerStatus::Success ||
+                    Frames.Initialize(NodeCount) != EContainerStatus::Success)
+                {
+                    return false;
+                }
+                for (int32 Index = 0; Index < NodeCount; ++Index)
+                {
+                    if (State.Push(0) == INDEX_NONE)
+                    {
+                        return false;
+                    }
+                }
 
-			for (int32 Depth = 0; Depth < Graph.Nodes.Num(); ++Depth)
-			{
-				const FNode* FirstChild = nullptr;
-				bool bSawUnconnectedInput = false;
-				for (uint32 Index = 0; Index < Node->GetInputPinCount(); ++Index)
-				{
-					FPGraphNodePin InputPin{};
-					if (!Node->GetInputPin(Index, InputPin))
-					{
-						return FailInvalidGraph();
-					}
+                const uint32 RootIndex = Checked.RootId - 1;
+                State[RootIndex] = 1;
+                if (Frames.Push({ RootIndex, 0, nullptr }) == INDEX_NONE)
+                {
+                    return false;
+                }
 
-					const uint64 ChildPin = Graph.FindOutputPinId(InputPin.PinId);
-					if (ChildPin == INDEX_NONE)
-					{
-						bSawUnconnectedInput = true;
-						continue;
-					}
-					if (bSawUnconnectedInput)
-					{
-						return FailInvalidGraph();
-					}
+                int32 VisitedCount = 0;
+                while (!Frames.IsEmpty())
+                {
+                    FFrame& Frame = Frames.Last();
+                    const uint32 NodeIndex = Frame.NodeIndex;
+                    const uint32 FirstInput = Checked.InputOffsets[NodeIndex];
+                    const uint32 InputCount = Checked.InputOffsets[NodeIndex + 1] - FirstInput;
+                    if (Frame.NextInput < InputCount)
+                    {
+                        const uint32 SourceId = Checked.Sources[FirstInput + Frame.NextInput++];
+                        const uint32 SourceIndex = SourceId - 1;
+                        if (State[SourceIndex] == 1)
+                        {
+                            return false;
+                        }
+                        if (State[SourceIndex] == 0)
+                        {
+                            State[SourceIndex] = 1;
+                            if (Frames.Push({ SourceIndex, 0, Graph.Nodes[NodeIndex].Get() }) == INDEX_NONE)
+                            {
+                                return false;
+                            }
+                        }
+                        continue;
+                    }
 
-					const FNode* ChildNode = Graph.FindNode(static_cast<uint32>(ChildPin >> 32));
-					if (ChildNode == nullptr)
-					{
-						return FailInvalidGraph();
-					}
-					if (FirstChild == nullptr)
-					{
-						FirstChild = ChildNode;
-					}
-				}
+                    State[NodeIndex] = 2;
+                    ::Invoke(Iterator, Graph.Nodes[NodeIndex].Get(), Frame.Parent, Graph);
+                    ++VisitedCount;
+                    Frames.Pop(false);
+                }
 
-				if (FirstChild == nullptr)
-				{
-					OutLeaf = Node;
-					return true;
-				}
-				Node = FirstChild;
-			}
-
-			return FailInvalidGraph();
-		}
-
-		// A compiled expression needs exactly one node with no outgoing connections.
-		static bool FindRoot(const FPGraph& Graph, const FNode*& OutRoot) noexcept
-		{
-			OutRoot = nullptr;
-			for (int32 Index = 0; Index < Graph.Nodes.Num(); ++Index)
-			{
-				const FNode* Candidate = Graph.Nodes[Index].Get();
-				if (Candidate == nullptr)
-				{
-					OutRoot = nullptr;
-					return false;
-				}
-
-				if (IsRoot(Graph, *Candidate))
-				{
-					if (OutRoot != nullptr)
-					{
-						OutRoot = nullptr;
-						return false;
-					}
-
-					OutRoot = Candidate;
-				}
-			}
-
-			return OutRoot != nullptr;
-		}
-
-		static EPGraphCompileStatus CheckGraph(const FPGraph& Graph) noexcept
-		{
-			/* 1. Check that graph has root. */
-			const FNode* Root = nullptr;
-			if (!FindRoot(Graph, Root) || Root == nullptr)
-			{
-				return EPGraphCompileStatus::InvalidGraph;
-			}
-
-			/* 2. Check that graph's nodes are fully connected. */
-			// Every connection must identify a real output and input pin. An input
-			// pin may have only one source, while an output may feed several inputs.
-			for (int32 EdgeIndex = 0; EdgeIndex < Graph.Connections.Num(); ++EdgeIndex)
-			{
-				const FPGraphNodeConnection& Edge = Graph.Connections[EdgeIndex];
-				const FNode* Source = Graph.FindNode(static_cast<uint32>(Edge.From >> 32));
-				const FNode* Target = Graph.FindNode(static_cast<uint32>(Edge.To   >> 32));
-				FPGraphNodePin OutputPin{};
-				FPGraphNodePin InputPin{};
-
-				if (Source == nullptr || Target == nullptr)
-				{
-					return EPGraphCompileStatus::InvalidGraph;
-				}
-				if (!Target->GetInputPin (static_cast<uint32>(Edge.To  ), InputPin) ||
-					!Source->GetOutputPin(static_cast<uint32>(Edge.From), OutputPin))
-				{
-					return EPGraphCompileStatus::InvalidGraph;
-				}
-				if (OutputPin.Direction != EPGNodePinDirection::DirectionOutput ||
-					InputPin .Direction != EPGNodePinDirection::DirectionInput)
-				{
-					return EPGraphCompileStatus::InvalidGraph;
-				}
-				if (OutputPin.PinId != Edge.From || InputPin.PinId != Edge.To)
-				{
-					return EPGraphCompileStatus::InvalidGraph;
-				}
-				if (OutputPin.PinType != InputPin.PinType)
-				{
-					return EPGraphCompileStatus::InvalidGraph;
-				}
-
-				for (int32 PreviousIndex = 0; PreviousIndex < EdgeIndex; ++PreviousIndex)
-				{
-					if (Graph.Connections[PreviousIndex].To == Edge.To)
-					{
-						return EPGraphCompileStatus::InvalidGraph;
-					}
-				}
-			}
-
-			TArray<EPoolType::NonPaged, const FNode*> VisitedNodes;
-			const EContainerStatus InitStatus = VisitedNodes.Initialize(Graph.Nodes.Num());
-			if (InitStatus == EContainerStatus::SizeOverflow)
-			{
-				return EPGraphCompileStatus::LimitExceeded;
-			}
-			if (InitStatus != EContainerStatus::Success)
-			{
-				return EPGraphCompileStatus::AllocationFailed;
-			}
-
-			const bool bPushSucceed = VisitedNodes.Push(Root) == INDEX_NONE;
-			if (!bPushSucceed)
-			{
-				return EPGraphCompileStatus::AllocationFailed;
-			}
-
-			// Walk every dependency, including branches that FindLeaf does not select.
-			for (int32 VisitIndex = 0; VisitIndex < VisitedNodes.Num(); ++VisitIndex)
-			{
-				const FNode* Node = VisitedNodes[VisitIndex];
-				bool bSawUnconnectedInput = false;
-				for (uint32 PinIndex = 0; PinIndex < Node->GetInputPinCount(); ++PinIndex)
-				{
-					FPGraphNodePin InputPin{};
-					if (!Node->GetInputPin(PinIndex, InputPin))
-					{
-						return EPGraphCompileStatus::InvalidGraph;
-					}
-
-					const uint64 SourcePinId = Graph.FindOutputPinId(InputPin.PinId);
-					if (SourcePinId == INDEX_NONE)
-					{
-						bSawUnconnectedInput = true;
-						continue;
-					}
-					if (bSawUnconnectedInput)
-					{
-						return EPGraphCompileStatus::InvalidGraph;
-					}
-
-					const FNode* Source = Graph.FindNode(static_cast<uint32>(SourcePinId >> 32));
-					if (Source == nullptr)
-					{
-						return EPGraphCompileStatus::InvalidGraph;
-					}
-
-					bool bVisited = false;
-					for (int32 SeenIndex = 0; SeenIndex < VisitedNodes.Num(); ++SeenIndex)
-					{
-						if (VisitedNodes[SeenIndex] == Source)
-						{
-							bVisited = true;
-							break;
-						}
-					}
-					if (!bVisited && VisitedNodes.Push(Source) == INDEX_NONE)
-					{
-						return EPGraphCompileStatus::AllocationFailed;
-					}
-				}
-			}
-
-			return VisitedNodes.Num() == Graph.Nodes.Num()
-				? EPGraphCompileStatus::Success : EPGraphCompileStatus::InvalidGraph;
-		}
-	};
+                return VisitedCount == NodeCount;
+            }
+        }
+    };
 }

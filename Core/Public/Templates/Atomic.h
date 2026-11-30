@@ -99,32 +99,32 @@ public:
 
 	FORCEINLINE T load(Atomic::EMemoryOrder MemoryOrder) const noexcept
 	{
-		UNREFERENCED_PARAMETER(MemoryOrder);
+		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
 		return static_cast<T>(Ops::Load(&Value));
 	}
 
 	FORCEINLINE void store(T NewValue, Atomic::EMemoryOrder MemoryOrder) noexcept
 	{
-		UNREFERENCED_PARAMETER(MemoryOrder);
+		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
 		Ops::Exchange(&Value, static_cast<NativeType>(NewValue));
 	}
 
 	FORCEINLINE T fetch_add(T Amount, Atomic::EMemoryOrder MemoryOrder) noexcept
 	{
-		UNREFERENCED_PARAMETER(MemoryOrder);
+		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
 		return static_cast<T>(Ops::FetchAdd(&Value, static_cast<NativeType>(Amount)));
 	}
 
 	FORCEINLINE T fetch_sub(T Amount, Atomic::EMemoryOrder MemoryOrder) noexcept
 	{
-		UNREFERENCED_PARAMETER(MemoryOrder);
+		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
 		return static_cast<T>(Ops::FetchAdd(&Value, -static_cast<NativeType>(Amount)));
 	}
 
 	// A strong CAS also satisfies compare_exchange_weak's contract.
 	FORCEINLINE bool compare_exchange_weak(T& Expected, T Desired, Atomic::EMemoryOrder MemoryOrder) noexcept
 	{
-		UNREFERENCED_PARAMETER(MemoryOrder);
+		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
 		const NativeType NativeExpected = static_cast<NativeType>(Expected);
 		const NativeType Original = Ops::CompareExchange(&Value, static_cast<NativeType>(Desired), NativeExpected);
 

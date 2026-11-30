@@ -9,7 +9,7 @@ namespace
 
 	FLT_PREOP_CALLBACK_STATUS OnPreOperationCallbackImpl(FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 	{ 
-		UNREFERENCED_PARAMETER(CompletionContext);
+		CORE_UNREFERENCED_PARAMETER(CompletionContext);
 
 		Argus::Minifilter::FMinifilterContext HandleStreamContext{};
 		const NTSTATUS Status = Filter.ReadStreamHandleContext(FltObjects, HandleStreamContext);
@@ -46,7 +46,7 @@ namespace
 
 	FLT_POSTOP_CALLBACK_STATUS OnPostOperationCallbackImpl(FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, void* CompletionContext, FLT_POST_OPERATION_FLAGS Flags) noexcept
 	{
-		UNREFERENCED_PARAMETER(FltObjects);
+		CORE_UNREFERENCED_PARAMETER(FltObjects);
 
 		auto* Context = static_cast<Argus::Minifilter::FCleanupOperationDescriptor*>(CompletionContext);
 		if (!FlagOn(Flags, FLTFL_POST_OPERATION_DRAINING))
@@ -75,7 +75,7 @@ namespace
 
 FLT_PREOP_CALLBACK_STATUS FCleanupOperation::OnPreOperationCallback(FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 {
-	UNREFERENCED_PARAMETER(FltObjects);
+	CORE_UNREFERENCED_PARAMETER(FltObjects);
 	*CompletionContext = nullptr;
 
 	const EFilterMode FilterMode = Filter.GetFilterMode();

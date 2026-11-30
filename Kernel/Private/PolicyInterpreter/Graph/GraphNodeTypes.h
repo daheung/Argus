@@ -11,7 +11,8 @@ namespace Argus::Graph
         Unknown,
         Literal,
         Function,
-        Operator
+        Operator,
+        Parameter
     };
 
     enum class EPGNodeOperatorType : uint8

@@ -436,53 +436,7 @@ namespace
 		return It->second;
 	}
 
-	EEventServiceType ResolveServiceType(const std::string& Name)
-	{
-		static const std::map<std::string, EEventServiceType> Services = {
-			{ "application", EEventServiceType::Application },
-			{ "applocker", EEventServiceType::AppLocker },
-			{ "appmodel-runtime", EEventServiceType::AppModelRuntime },
-			{ "appxdeployment-server", EEventServiceType::AppXDeploymentServer },
-			{ "appxpackaging-om", EEventServiceType::AppXPackagingOm },
-			{ "bits-client", EEventServiceType::BitsClient },
-			{ "capi2", EEventServiceType::Capi2 },
-			{ "certificateservicesclient-lifecycle-system", EEventServiceType::CertificateServicesClientLifecycleSystem },
-			{ "codeintegrity-operational", EEventServiceType::CodeIntegrityOperational },
-			{ "diagnosis-scripted", EEventServiceType::DiagnosisScripted },
-			{ "dns-client", EEventServiceType::DnsClient },
-			{ "dns-server", EEventServiceType::DnsServer },
-			{ "dns-server-analytic", EEventServiceType::DnsServerAnalytic },
-			{ "driver-framework", EEventServiceType::DriverFramework },
-			{ "firewall-as", EEventServiceType::FirewallAs },
-			{ "iis-configuration", EEventServiceType::IisConfiguration },
-			{ "ldap", EEventServiceType::Ldap },
-			{ "lsa-server", EEventServiceType::LsaServer },
-			{ "microsoft-servicebus-client", EEventServiceType::MicrosoftServiceBusClient },
-			{ "msexchange-management", EEventServiceType::MsExchangeManagement },
-			{ "ntlm", EEventServiceType::Ntlm },
-			{ "openssh", EEventServiceType::OpenSsh },
-			{ "powershell-classic", EEventServiceType::PowerShellClassic },
-			{ "printservice-admin", EEventServiceType::PrintServiceAdmin },
-			{ "printservice-operational", EEventServiceType::PrintServiceOperational },
-			{ "security", EEventServiceType::Security },
-			{ "security-mitigations", EEventServiceType::SecurityMitigations },
-			{ "shell-core", EEventServiceType::ShellCore },
-			{ "smbclient-connectivity", EEventServiceType::SmbClientConnectivity },
-			{ "smbclient-security", EEventServiceType::SmbClientSecurity },
-			{ "smbserver-connectivity", EEventServiceType::SmbServerConnectivity },
-			{ "sysmon", EEventServiceType::Sysmon },
-			{ "system", EEventServiceType::System },
-			{ "taskscheduler", EEventServiceType::TaskScheduler },
-			{ "terminalservices-localsessionmanager", EEventServiceType::TerminalServicesLocalSessionManager },
-			{ "windefend", EEventServiceType::WinDefend },
-			{ "wmi", EEventServiceType::Wmi }
-		};
-		const auto It = Services.find(Name);
-		if (It == Services.end()) throw std::runtime_error("unsupported logsource.service: " + Name);
-		return It->second;
-	}
-
-	EEventType ResolveEventType(const std::string& Category, EEventServiceType Service)
+	EEventType ResolveEventType(const std::string& Category)
 	{
 		static const std::map<std::string, EEventType> Events = {
 			{ "process_creation", Argus::Policy::EEventType::ProcessCreate },
@@ -514,11 +468,6 @@ namespace
 			{ "sysmon_status", Argus::Policy::EEventType::SysmonStatus },
 			{ "wmi_event", Argus::Policy::EEventType::WmiEvent },
 		};
-		if (Category.empty())
-		{
-			if (Service == EEventServiceType::None) throw std::runtime_error("logsource needs category or service");
-			return Argus::Policy::EEventType::WindowsEventLog;
-		}
 		const auto It = Events.find(Category);
 		if (It == Events.end()) throw std::runtime_error("unsupported logsource.category: " + Category);
 		return It->second;
@@ -724,12 +673,10 @@ namespace
 		const FNode Logsource = ParseBlock(LogsourceLines, Index, LogsourceLines[0].Indent);
 		if (Index != LogsourceLines.size()) throw std::runtime_error("invalid logsource indentation");
 		const std::string Product = Scalar(Required(Logsource, "product"));
-		std::string Category;
-		if (const auto It = Logsource.Map.find("category"); It != Logsource.Map.end()) Category = Lower(Scalar(It->second));
-		if (const auto It = Logsource.Map.find("service"); It != Logsource.Map.end())
-			Rule.ServiceType = ResolveServiceType(Lower(Scalar(It->second)));
+		if (Logsource.Map.count("service")) throw std::runtime_error("kernel callback rules do not support logsource.service");
+		const std::string Category = Lower(Scalar(Required(Logsource, "category")));
 		if (Lower(Product) != "windows") throw std::runtime_error("non-Windows logsource");
-		Rule.EventType = ResolveEventType(Category, Rule.ServiceType);
+		Rule.EventType = ResolveEventType(Category);
 		return Rule;
 	}
 
@@ -755,8 +702,7 @@ namespace
 	{
 		using namespace Argus::DeviceControl;
 		if (!Argus::Policy::IsEventKind(Rule.EventType)) throw std::runtime_error("invalid event kind");
-		if (!Argus::Policy::IsEventServiceType(Rule.ServiceType)) throw std::runtime_error("invalid service type");
-		if (Rule.EventType == EEventType::WindowsEventLog && Rule.ServiceType == EEventServiceType::None) throw std::runtime_error("event log requires service");
+		if (Rule.EventType == EEventType::WindowsEventLog) throw std::runtime_error("Windows Event Log rules are unsupported");
 		if (Rule.Id.empty() || Rule.Title.empty()) throw std::runtime_error("missing rule id or title");
 		if (Rule.Predicates.empty() || Rule.Predicates.size() > RuleMaxPredicates) throw std::runtime_error("invalid predicate count");
 		if (Rule.Instructions.empty() || Rule.Instructions.size() > RuleMaxInstructions) throw std::runtime_error("invalid instruction count");
@@ -898,7 +844,6 @@ std::vector<uint8_t> SerializeRule(const FRule& Rule)
 		FRegisterRuleExpTokenRecordRP::RecordAlignment);
 	FRegisterRuleRecordRP Record{};
 	Record.EventType = Rule.EventType;
-	Record.ServiceType = Rule.ServiceType;
 	Record.PredicateOffset = AlignBytes(OperationOffset + Header.RecordOperationCount * OperationStride,
 		static_cast<uint32>(alignof(FRulePredicateRP)));
 	Record.PredicateCount = static_cast<uint64>(Rule.Predicates.size());
@@ -944,7 +889,6 @@ std::vector<uint8_t> SerializeRule(const FRule& Rule)
 	WriteMember(RecordOffset + offsetof(FRegisterRuleRecordRP, RuleIdStatus), Record.RuleIdStatus);
 	WriteMember(RecordOffset + offsetof(FRegisterRuleRecordRP, RuleId), Record.RuleId);
 	WriteMember(RecordOffset + offsetof(FRegisterRuleRecordRP, EventType), Record.EventType);
-	WriteMember(RecordOffset + offsetof(FRegisterRuleRecordRP, ServiceType), Record.ServiceType);
 	WriteMember(RecordOffset + offsetof(FRegisterRuleRecordRP, PredicateOffset), Record.PredicateOffset);
 	WriteMember(RecordOffset + offsetof(FRegisterRuleRecordRP, PredicateCount), Record.PredicateCount);
 	return Bytes;

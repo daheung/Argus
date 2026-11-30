@@ -191,7 +191,7 @@ namespace
 FLT_PREOP_CALLBACK_STATUS FCreateOperation::OnPreOperationCallback(
 	FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 {
-	UNREFERENCED_PARAMETER(FltObjects);
+	CORE_UNREFERENCED_PARAMETER(FltObjects);
 	*CompletionContext = nullptr;
 
 	const EFilterMode FilterMode = Filter.GetFilterMode();
@@ -212,8 +212,8 @@ FLT_PREOP_CALLBACK_STATUS FCreateOperation::OnPreOperationCallback(
 Argus::Minifilter::FPreOperationDecision FCreateOperation::FRules::ApplyPreDecision(
 	FMinifilter& Filter, const Argus::Minifilter::FCreateOperationDescriptor& Descriptor) noexcept
 {
-	UNREFERENCED_PARAMETER(Filter);
-	UNREFERENCED_PARAMETER(Descriptor);
+	CORE_UNREFERENCED_PARAMETER(Filter);
+	CORE_UNREFERENCED_PARAMETER(Descriptor);
 
 	Argus::Minifilter::FPreOperationDecision Decision{};
 	Decision.Decision = Argus::Minifilter::EPreOperationDecision::PreOperationPass;
@@ -223,8 +223,8 @@ Argus::Minifilter::FPreOperationDecision FCreateOperation::FRules::ApplyPreDecis
 Argus::Minifilter::FPreOperationDecision FCreateOperation::FRules::ApplyPreDecisionDeferred(
 	FMinifilter& Filter, const Argus::Minifilter::FCreateOperationDescriptor& Descriptor) noexcept
 {
-	UNREFERENCED_PARAMETER(Filter);
-	UNREFERENCED_PARAMETER(Descriptor);
+	CORE_UNREFERENCED_PARAMETER(Filter);
+	CORE_UNREFERENCED_PARAMETER(Descriptor);
 
 	Argus::Minifilter::FPreOperationDecision Decision{};
 	Decision.Decision = Argus::Minifilter::EPreOperationDecision::PreOperationPass;
@@ -250,7 +250,7 @@ FLT_POSTOP_CALLBACK_STATUS FCreateOperation::OnPostOperationCallback(
 FLT_PREOP_CALLBACK_STATUS FCreateOperation::OnPreOperationFilterPassiveCallback(
 	FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 {
-	UNREFERENCED_PARAMETER(Filter);
+	CORE_UNREFERENCED_PARAMETER(Filter);
 
 	auto* Context = static_cast<Argus::Minifilter::FCreateOperationDescriptor*>(
 		ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(Argus::Minifilter::FCreateOperationDescriptor), CreateContextTag));
@@ -269,7 +269,7 @@ FLT_PREOP_CALLBACK_STATUS FCreateOperation::OnPreOperationFilterPassiveCallback(
 FLT_PREOP_CALLBACK_STATUS FCreateOperation::OnPreOperationFilterActiveCallback(
 	FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext) noexcept
 {
-	UNREFERENCED_PARAMETER(FltObjects);
+	CORE_UNREFERENCED_PARAMETER(FltObjects);
 
 	auto Descriptor = CreateDescriptor(CallbackData, FltObjects);
 	auto Decision = FRules::ApplyPreDecision(Filter, Descriptor);
@@ -326,7 +326,7 @@ FLT_PREOP_CALLBACK_STATUS FCreateOperation::OnPreOperationFilterActiveCallback(
 FLT_POSTOP_CALLBACK_STATUS FCreateOperation::OnPostOperationFilterPassiveCallback(
 	FMinifilter& Filter, PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, void* CompletionContext, FLT_POST_OPERATION_FLAGS Flags) noexcept
 {
-	UNREFERENCED_PARAMETER(Flags);
+	CORE_UNREFERENCED_PARAMETER(Flags);
 
 	auto* Context = static_cast<Argus::Minifilter::FCreateOperationDescriptor*>(CompletionContext);
 	if (Context == nullptr)
@@ -357,9 +357,9 @@ FLT_POSTOP_CALLBACK_STATUS FCreateOperation::OnPostOperationFilterPassiveCallbac
 Argus::Minifilter::FPostOperationDecision FCreateOperation::FRules::ApplyPostDecision(
 	PFLT_CALLBACK_DATA CallbackData, PCFLT_RELATED_OBJECTS FltObjects, const Argus::Minifilter::FCreateOperationDescriptor& Descriptor) noexcept
 {	
-	UNREFERENCED_PARAMETER(CallbackData);
-	UNREFERENCED_PARAMETER(FltObjects);
-	UNREFERENCED_PARAMETER(Descriptor);
+	CORE_UNREFERENCED_PARAMETER(CallbackData);
+	CORE_UNREFERENCED_PARAMETER(FltObjects);
+	CORE_UNREFERENCED_PARAMETER(Descriptor);
 
 	Argus::Minifilter::FPostOperationDecision Decision{};
 	Decision.Decision = Argus::Minifilter::EPostOperationDecision::PostOperationPass;

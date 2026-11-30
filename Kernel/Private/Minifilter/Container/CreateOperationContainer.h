@@ -18,6 +18,8 @@ namespace Argus::Minifilter
 
 	struct FCreateOperationDescriptor
 	{
+		static constexpr const char* OperationName = "create";
+
 		uint64 OperationId = 0;
 
 		uint32 RequestorPid = 0;

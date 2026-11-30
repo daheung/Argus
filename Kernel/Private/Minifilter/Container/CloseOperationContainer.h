@@ -9,6 +9,8 @@ namespace Argus::Minifilter
 {
 	struct FCloseOperationDescriptor
 	{
+		static constexpr const char* OperationName = "close";
+
 		uint64 OperationId = 0;
 
 		uint32 RequestorPid = 0;

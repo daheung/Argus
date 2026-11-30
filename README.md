@@ -2,7 +2,7 @@
 
 Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 모드 Agent로 구성된 안티치트 프로젝트입니다. 커널에서 프로세스, 스레드, 이미지 로드, 레지스트리, 객체 핸들 및 파일 시스템 이벤트를 처리하고, Agent가 보호 대상을 등록하고 알림을 조회해 기록합니다.
 
-전체 흐름은 다음 세 단계로 구성됩니다.
+전체 실행 흐름은 다음과 같습니다. 이벤트 수집과 알림 조회는 반복되며, 보호 대상 등록은 지정된 프로세스가 생성되었을 때만 수행합니다.
 
 1. **드라이버·서비스 시작** — `ArgusKernel`이 제어 장치와 커널 콜백을 초기화하고 Minifilter 시작을 시도합니다. 그다음 `ArgusAgent` 서비스가 시작됩니다.
 2. **Agent 등록** — Agent가 `\\.\Argus` 장치를 열고 등록 IOCTL을 호출합니다. 커널은 요청 프로세스 이름과 서비스 SID를 확인합니다.
@@ -11,7 +11,7 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
 5. **보호 대상 등록** — Agent가 `maruexe.local.exe`의 생성 알림을 받으면 PID와 생성 시각을 커널에 등록합니다. 커널은 이후 해당 프로세스를 보호 대상으로 취급합니다.
 6. **기록·정리** — Agent가 알림과 큐 유실 건수를 로그에 기록합니다. 커널은 프로세스 종료 시 등록된 참조를 정리하고, Agent는 서비스 중지 시 폴링을 멈추고 장치 핸들을 닫습니다.
 
-현재 Argus의 프로젝트 버전은 **1.3.0**입니다.
+현재 Argus의 프로젝트 버전은 **1.4.8**입니다.
 
 ---
 
@@ -33,7 +33,7 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
    ```
 
    빌드 결과는 `.build/windows-msvc-x64` 아래에 생성됩니다.
-
+</br>
 2. Build a Release bundle
 
    ```powershell
@@ -41,7 +41,7 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
    ```
 
    Agent, 설치 도우미, 드라이버 패키지와 테스트 인증서는 `.build/windows-msvc-x64/Bundle/Release`에 모입니다.
-
+</br>
 3. WiX 4.0.5를 설치한 뒤 CMake를 다시 구성하고 Release 빌드를 실행합니다.
 
    ```powershell
@@ -50,7 +50,7 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
    cmake --build --preset release
    ```
 
-   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.3.0-x64.msi`입니다.
+   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.4.8-x64.msi`입니다.
 
 ---
 

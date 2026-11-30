@@ -395,7 +395,7 @@ void FMinifilterVolumeContext::QueueDriveRootQuery(PFLT_INSTANCE Instance, PFLT_
 VOID FLTAPI FMinifilterVolumeContext::DriveRootQueryWorker(
 	PFLT_GENERIC_WORKITEM WorkItem, PVOID FltObject, PVOID Context)
 {
-	UNREFERENCED_PARAMETER(FltObject);
+	CORE_UNREFERENCED_PARAMETER(FltObject);
 	auto* Query = static_cast<FDriveRootQueryContext*>(Context);
 	if (Query != nullptr)
 	{
@@ -497,7 +497,7 @@ void FMinifilterVolumeContext::RecordSetVolumeInformation(
 	PCFLT_RELATED_OBJECTS FltObjects, FS_INFORMATION_CLASS InformationClass) noexcept
 {
 	// The settable information classes do not map to fields currently cached here.
-	UNREFERENCED_PARAMETER(InformationClass);
+	CORE_UNREFERENCED_PARAMETER(InformationClass);
 	if (FltObjects == nullptr || FltObjects->Instance == nullptr ||
 		KeGetCurrentIrql() > APC_LEVEL)
 	{

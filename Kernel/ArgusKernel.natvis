@@ -1,5 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="TTuple&lt;&gt;">
+    <DisplayString>Num=0</DisplayString>
+    <Expand/>
+  </Type>
+  <Type Name="TTuple&lt;*&gt;">
+    <DisplayString>TTuple</DisplayString>
+    <Expand>
+      <Item Name="[0]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;0,$T1&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[1]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;1,$T2&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[2]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;2,$T3&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[3]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;3,$T4&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[4]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;4,$T5&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[5]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;5,$T6&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[6]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;6,$T7&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[7]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;7,$T8&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[8]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;8,$T9&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[9]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;9,$T10&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[10]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;10,$T11&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[11]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;11,$T12&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[12]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;12,$T13&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[13]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;13,$T14&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[14]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;14,$T15&gt;*&gt;(this)-&gt;Value</Item>
+      <Item Name="[15]" Optional="true">static_cast&lt;Core::Private::Tuple::TTupleLeaf&lt;15,$T16&gt;*&gt;(this)-&gt;Value</Item>
+      <Synthetic Name="[...]" Optional="true" Condition="sizeof(Core::Private::Tuple::TTupleLeaf&lt;16,$T17&gt;) &gt; 0">
+        <DisplayString>See Raw View for elements from [16] onward.</DisplayString>
+      </Synthetic>
+    </Expand>
+  </Type>
   <!-- TArray is an alias of TKrnlArray, so these rules cover both names. -->
   <Type Name="TKrnlArray&lt;*,*,*&gt;">
     <DisplayString Condition="ArrayNum &lt; 0 || ArrayMax &lt; 0 || ArrayNum &gt; ArrayMax">Invalid (Num={ArrayNum}, Max={ArrayMax})</DisplayString>
@@ -41,6 +69,38 @@
       <ArrayItems Optional="true" Condition="Data.ArrayNum &gt; 1 &amp;&amp; Data.ArrayNum &lt;= Data.ArrayMax &amp;&amp; Data.Allocator.Block.Allocation != 0">
         <Size>Data.ArrayNum - 1</Size>
         <ValuePointer>(wchar_t*)Data.Allocator.Block.Allocation</ValuePointer>
+      </ArrayItems>
+    </Expand>
+  </Type>
+  <!-- UNICODE_STRING lengths are byte counts. Buffer need not be null terminated. -->
+  <Type Name="_UNICODE_STRING">
+    <Intrinsic Name="valid" Expression="Length &lt;= MaximumLength &amp;&amp; Length % 2 == 0 &amp;&amp; (Length == 0 || Buffer != 0)"/>
+    <Intrinsic Name="chars" Expression="Length / 2"/>
+    <DisplayString Condition="!valid()">Invalid (Length={Length}, MaximumLength={MaximumLength})</DisplayString>
+    <DisplayString Condition="Length == 0">Len=0, ""</DisplayString>
+    <DisplayString>Len={chars()}, {(wchar_t*)Buffer,[chars()]su}</DisplayString>
+    <StringView Condition="valid() &amp;&amp; Length &gt; 0">(wchar_t*)Buffer,[chars()]su</StringView>
+    <Expand>
+      <Item Name="[Len]" Condition="valid()">chars()</Item>
+      <Item Name="[Max]">MaximumLength / 2</Item>
+      <ArrayItems Condition="valid() &amp;&amp; Length &gt; 0">
+        <Size>chars()</Size>
+        <ValuePointer>(wchar_t*)Buffer</ValuePointer>
+      </ArrayItems>
+    </Expand>
+  </Type>
+  <Type Name="FKrnlName&lt;*&gt;">
+    <Intrinsic Name="valid" Expression="Length &gt;= 0 &amp;&amp; Length &lt; $T1"/>
+    <DisplayString Condition="!valid()">Invalid (Len={Length}, Capacity={$T1})</DisplayString>
+    <DisplayString Condition="Length == 0">Len=0, ""</DisplayString>
+    <DisplayString>Len={Length}, {(wchar_t*)Data,[Length]su}</DisplayString>
+    <StringView Condition="valid() &amp;&amp; Length &gt; 0">(wchar_t*)Data,[Length]su</StringView>
+    <Expand>
+      <Item Name="[Len]">Length</Item>
+      <Item Name="[Max]">$T1</Item>
+      <ArrayItems Condition="valid() &amp;&amp; Length &gt; 0">
+        <Size>Length</Size>
+        <ValuePointer>(wchar_t*)Data</ValuePointer>
       </ArrayItems>
     </Expand>
   </Type>

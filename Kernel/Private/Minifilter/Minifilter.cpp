@@ -1,6 +1,7 @@
 #include "Kernel/Private/Minifilter/Minifilter.h"
 #include "Kernel/Private/Minifilter/MinifilterTypes.h"
 #include "Kernel/Private/Minifilter/Operation/CreateOperation.h"
+#include "Kernel/Private/Minifilter/Operation/ReadOperation.h"
 #include "Kernel/Private/Minifilter/Operation/CleanupOperation.h"
 #include "Kernel/Private/Minifilter/Operation/CloseOperation.h"
 #include "Kernel/Private/DriverContext.h"
@@ -17,8 +18,8 @@ namespace
 	FLT_PREOP_CALLBACK_STATUS FLTAPI PrePassThrough(
 		PFLT_CALLBACK_DATA Data, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext)
 	{
-		UNREFERENCED_PARAMETER(Data);
-		UNREFERENCED_PARAMETER(FltObjects);
+		CORE_UNREFERENCED_PARAMETER(Data);
+		CORE_UNREFERENCED_PARAMETER(FltObjects);
 		*CompletionContext = nullptr;
 		return FLT_PREOP_SUCCESS_NO_CALLBACK;
 	}
@@ -41,7 +42,16 @@ namespace
 	FLT_PREOP_CALLBACK_STATUS FLTAPI PreRead(
 		PFLT_CALLBACK_DATA Data, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext)
 	{
-		return PrePassThrough(Data, FltObjects, CompletionContext);
+		return FReadOperation::OnPreOperationCallback(
+			GDriverContext->GetMinifilter(), Data, FltObjects, CompletionContext);
+	}
+
+	FLT_POSTOP_CALLBACK_STATUS FLTAPI PostRead(
+		PFLT_CALLBACK_DATA Data, PCFLT_RELATED_OBJECTS FltObjects,
+		PVOID CompletionContext, FLT_POST_OPERATION_FLAGS Flags)
+	{
+		return FReadOperation::OnPostOperationCallback(
+			GDriverContext->GetMinifilter(), Data, FltObjects, CompletionContext, Flags);
 	}
 
 	FLT_PREOP_CALLBACK_STATUS FLTAPI PreWrite(
@@ -65,8 +75,8 @@ namespace
 	FLT_PREOP_CALLBACK_STATUS FLTAPI PreSetVolumeInformation(
 		PFLT_CALLBACK_DATA Data, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext)
 	{
-		UNREFERENCED_PARAMETER(Data);
-		UNREFERENCED_PARAMETER(FltObjects);
+		CORE_UNREFERENCED_PARAMETER(Data);
+		CORE_UNREFERENCED_PARAMETER(FltObjects);
 		*CompletionContext = nullptr;
 		return FLT_PREOP_SYNCHRONIZE;
 	}
@@ -75,7 +85,7 @@ namespace
 		PFLT_CALLBACK_DATA Data, PCFLT_RELATED_OBJECTS FltObjects,
 		PVOID CompletionContext, FLT_POST_OPERATION_FLAGS Flags)
 	{
-		UNREFERENCED_PARAMETER(CompletionContext);
+		CORE_UNREFERENCED_PARAMETER(CompletionContext);
 		if ((Flags & FLTFL_POST_OPERATION_DRAINING) == 0 && NT_SUCCESS(Data->IoStatus.Status))
 		{
 			GDriverContext->GetMinifilter().GetVolumeContext().RecordSetVolumeInformation(
@@ -151,7 +161,7 @@ namespace
 		PCFLT_RELATED_OBJECTS FltObjects, FLT_INSTANCE_SETUP_FLAGS Flags, 
 		DEVICE_TYPE VolumeDeviceType, FLT_FILESYSTEM_TYPE VolumeFilesystemType
 	) {
-		UNREFERENCED_PARAMETER(Flags);
+		CORE_UNREFERENCED_PARAMETER(Flags);
 
 		if (VolumeFilesystemType != FLT_FSTYPE_NTFS)
 		{
@@ -165,27 +175,27 @@ namespace
 
 	NTSTATUS InstanceQueryTeardown(PCFLT_RELATED_OBJECTS FltObjects, FLT_INSTANCE_QUERY_TEARDOWN_FLAGS Flags)
 	{
-		UNREFERENCED_PARAMETER(FltObjects);
-		UNREFERENCED_PARAMETER(Flags);
+		CORE_UNREFERENCED_PARAMETER(FltObjects);
+		CORE_UNREFERENCED_PARAMETER(Flags);
 		return STATUS_SUCCESS;
 	}
 
 	void InstanceTeardownStart(PCFLT_RELATED_OBJECTS FltObjects, FLT_INSTANCE_QUERY_TEARDOWN_FLAGS Flags)
 	{
-		UNREFERENCED_PARAMETER(FltObjects);
-		UNREFERENCED_PARAMETER(Flags);
+		CORE_UNREFERENCED_PARAMETER(FltObjects);
+		CORE_UNREFERENCED_PARAMETER(Flags);
 	}
 
 	void InstanceTeardownComplete(PCFLT_RELATED_OBJECTS FltObjects, FLT_INSTANCE_QUERY_TEARDOWN_FLAGS Flags)
 	{
-		UNREFERENCED_PARAMETER(Flags);
+		CORE_UNREFERENCED_PARAMETER(Flags);
 		GDriverContext->GetMinifilter().GetVolumeContext().UnregisterVolume(FltObjects->Volume);
 	}
 
 	const FLT_OPERATION_REGISTRATION Operations[] =
 	{
 		{ IRP_MJ_CREATE				, 0, PreCreate, PostCreate },
-		{ IRP_MJ_READ				, 0, PreRead, nullptr },
+		{ IRP_MJ_READ				, 0, PreRead, PostRead },
 		{ IRP_MJ_WRITE				, 0, PreWrite, nullptr },
 		{ IRP_MJ_QUERY_INFORMATION	, 0, PreQueryInformation, nullptr },
 		{ IRP_MJ_SET_INFORMATION	, 0, PreSetInformation, nullptr },

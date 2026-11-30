@@ -397,9 +397,11 @@ namespace Argus::Graph
     public:
         static constexpr EPoolType PoolType = InPoolType;
 
-        virtual ~FPGraphNodeBase() noexcept = default;
         FPGraphNodeBase(const FPGraphNodeBase&) = delete;
         FPGraphNodeBase& operator=(const FPGraphNodeBase&) = delete;
+
+        // The graph owns nodes through a pointer-sized, stateless deleter.
+        virtual void DestroySelf() noexcept = 0;
 
         NODISCARD FORCEINLINE uint32 GetNodeId() const noexcept 
         { 
@@ -444,6 +446,8 @@ namespace Argus::Graph
         }
 
     protected:
+        ~FPGraphNodeBase() noexcept = default;
+
         FORCEINLINE explicit FPGraphNodeBase(uint32 InNodeId, EPGNodeType InNodeType) noexcept
             : NodeId(InNodeId)
             , NodeType(InNodeType) 
@@ -483,8 +487,57 @@ namespace Argus::Graph
         NODISCARD FORCEINLINE bool HasValue() const noexcept { return Literal.IsValid(); }
         NODISCARD FORCEINLINE const T* GetValue() const noexcept { return Literal.Get(); }
 
+        void DestroySelf() noexcept override
+        {
+            TLiteralNode* Self = this;
+            DestructItem(Self);
+            FKrnlMemory::Free(Self);
+        }
+
     private:
         TUniquePtr<T, InPoolType> Literal;
+    };
+
+    template <EPoolType InPoolType>
+    class FPGraphParameterNodeBase : public FPGraphNodeBase<InPoolType>
+    {
+        using FBase = FPGraphNodeBase<InPoolType>;
+
+    public:
+        NODISCARD FORCEINLINE uint32 GetParameterIndex() const noexcept
+        {
+            return ParameterIndex;
+        }
+
+    protected:
+        FORCEINLINE FPGraphParameterNodeBase(uint32 InNodeId, uint32 InParameterIndex) noexcept
+            : FBase(InNodeId, EPGNodeType::Parameter)
+            , ParameterIndex(InParameterIndex)
+        {}
+
+    private:
+        uint32 ParameterIndex;
+    };
+
+    template <typename T, EPoolType InPoolType = EPoolType::NonPaged>
+    class TParameterNode final : 
+        public FPGraphParameterNodeBase<InPoolType>
+    {
+        using FBase = FPGraphParameterNodeBase<InPoolType>;
+
+    public:
+        using FValueType = T;
+
+        FORCEINLINE TParameterNode(uint32 InNodeId, uint32 InParameterIndex) noexcept
+            : FBase(InNodeId, InParameterIndex)
+        {}
+
+        void DestroySelf() noexcept override
+        {
+            TParameterNode* Self = this;
+            DestructItem(Self);
+            FKrnlMemory::Free(Self);
+        }
     };
 
     template <auto Fn, EPoolType InPoolType = EPoolType::NonPaged>
@@ -500,6 +553,13 @@ namespace Argus::Graph
         FORCEINLINE explicit TFunctionNode(uint32 InNodeId) noexcept
             : FBase(InNodeId, EPGNodeType::Function) 
         {}
+
+        void DestroySelf() noexcept override
+        {
+            TFunctionNode* Self = this;
+            DestructItem(Self);
+            FKrnlMemory::Free(Self);
+        }
     };
 
     template <EPGNodeOperatorType Op> struct TOperatorNodeTraits;
@@ -520,6 +580,13 @@ namespace Argus::Graph
         FORCEINLINE explicit TOperatorNode(uint32 InNodeId) noexcept
             : FBase(InNodeId, EPGNodeType::Operator) 
         {}
+
+        void DestroySelf() noexcept override
+        {
+            TOperatorNode* Self = this;
+            DestructItem(Self);
+            FKrnlMemory::Free(Self);
+        }
     };
 
     template <typename NodeType>
@@ -577,7 +644,24 @@ namespace Argus::Graph
         }
     };
 
-#if 0
+    template <typename T, EPoolType InPoolType>
+    struct TGraphNodeBuilder<TParameterNode<T, InPoolType>>
+    {
+        using FNode = TParameterNode<T, InPoolType>;
+
+        static bool Build(FNode& Node) noexcept
+        {
+            if (Node.GetInputPinCount() != 0 || Node.GetOutputPinCount() != 0)
+            {
+                return false;
+            }
+
+            const FPGraphNodePin Pin{ CreateGraphPinId(Node.GetNodeId(), 0),
+                EPGNodePinDirection::DirectionOutput, TPGNodePinTypeTraits<T>::NodeType, false };
+            return Node.OutputPins.Push(Pin) != INDEX_NONE;
+        }
+    };
+
     struct FGraphNodeDeleter
     {
         using FBase = FPGraphNodeBase<EPoolType::NonPaged>;
@@ -586,15 +670,14 @@ namespace Argus::Graph
         {
             if (Node != nullptr)
             {
-                Node->~FBase();
-                FKrnlMemory::Free(Node);
+                Node->DestroySelf();
             }
         }
     };
 
-    using FGraphNodePtr = TUniquePtr<FPGraphNodeBase<EPoolType::NonPaged>,
+    using FPGraphNode = TUniquePtr<FPGraphNodeBase<EPoolType::NonPaged>,
         EPoolType::NonPaged, ESPMode::ThreadSafe, FGraphNodeDeleter>;
-#endif
 
-    using FPGraphNode = TUniquePtr<FPGraphNodeBase<EPoolType::NonPaged>, EPoolType::NonPaged, ESPMode::ThreadSafe>;
+    static_assert(TIsEmpty<FGraphNodeDeleter>::Value);
+    static_assert(sizeof(FPGraphNode) == sizeof(void*));
 }

@@ -10,7 +10,6 @@
 namespace Argus::Rules
 {
 	using EEventType = Argus::Policy::EEventType;
-	using EEventServiceType = Argus::Policy::EEventServiceType;
 	using EEventFieldType = Argus::Policy::EEventFieldType;
 	using EEventMatch = Argus::Policy::EEventMatch;
 	using EEventCaseSensitivity = Argus::Policy::EEventCaseSensitivity;
@@ -29,7 +28,6 @@ namespace Argus::Rules
 		std::string Id;
 		std::string Title; // Agent metadata; not transmitted to Kernel.
 		EEventType EventType = EEventType::Invalid;
-		EEventServiceType ServiceType = EEventServiceType::None;
 		std::vector<FPredicate> Predicates;
 		// Predicate opcodes consume Predicates sequentially, without an index operand.
 		std::vector<Argus::DeviceControl::FRegisterRuleExpTokenRecordRP> Instructions;
@@ -47,7 +45,7 @@ namespace Argus::Rules
 	// actions are rejected. Multiple conditions on the same event are allowed.
 	FLoadResult LoadRules(const std::string& Utf8Yaml);
 	bool LoadRulesFile(const std::wstring& Path, FLoadResult& Result, std::string& Error);
-	// Builds a version 1 request: header, one rule, aligned operation records, predicates, UTF-8 strings.
+	// Builds a registration request: header, one rule, aligned operation records, predicates, UTF-8 strings.
 	// Predicate operations consume conditions sequentially; all offsets are request-relative.
 	std::vector<uint8_t> SerializeRule(const FRule& Rule);
 }

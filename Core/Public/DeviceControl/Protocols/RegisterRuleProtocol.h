@@ -35,7 +35,7 @@ namespace Argus::DeviceControl
 	{
 	public:
 		/* Protocol revision used to populate and validate request and response versions. */
-		static constexpr uint32 HeaderVersion = 1u;
+		static constexpr uint32 HeaderVersion = 2u;
 
 	public:
 		/* Registration protocol version; must be FRegisterRuleHeaderRP::HeaderVersion. */
@@ -44,7 +44,7 @@ namespace Argus::DeviceControl
 		uint32 HeaderBytes;
 		/* Complete request size in bytes, including the header, all records, strings and padding. */
 		uint32 TotalBytes;
-		/* Number of rule records; version 1 requires exactly one per request. */
+		/* Number of rule records; version 2 requires exactly one per request. */
 		uint32 RecordRuleCount;
 		/* Total ExpToken count for this rule; includes Predicate tokens and logical Operator tokens. */
 		uint32 RecordOperationCount;
@@ -65,8 +65,6 @@ namespace Argus::DeviceControl
 
 		/* Event category against which every predicate in this rule is evaluated. */
 		Argus::Policy::EEventType EventType;
-		/* Log-source qualifier; None applies no service restriction. */
-		Argus::Policy::EEventServiceType ServiceType;
 
 		/* Request-relative byte offset of the FRulePredicateRP array. */
 		uint64 PredicateOffset;

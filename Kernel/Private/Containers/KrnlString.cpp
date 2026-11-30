@@ -448,21 +448,6 @@ FKrnlString<PoolType>& FKrnlString<PoolType>::operator=(const WIDECHAR* Str)
 //}
 
 template <EPoolType PoolType>
-NODISCARD FKrnlString<PoolType> FKrnlString<PoolType>::Mid(int32 Start, int32 Count) const&
-{
-	if (Count >= 0)
-	{
-		const int32 Length = Len();
-		const int32 RequestedStart = Start;
-		Start = CoreClamp(Start, 0, Length);
-		const int32 End = (int32)CoreClamp((int64)Count + RequestedStart, (int64)Start, (int64)Length);
-		return FKrnlString<PoolType>(End - Start, **this + Start);
-	}
-
-	return FKrnlString<PoolType>();
-}
-
-template <EPoolType PoolType>
 NODISCARD FKrnlString<PoolType> FKrnlString<PoolType>::Mid(int32 Start, int32 Count)&&
 {
 	MidInline(Start, Count, false);
@@ -470,90 +455,25 @@ NODISCARD FKrnlString<PoolType> FKrnlString<PoolType>::Mid(int32 Start, int32 Co
 }
 
 template <EPoolType PoolType>
-NODISCARD int32 FKrnlString<PoolType>::Find(const WIDECHAR* SubStr, int32 SubStrLen, ESearchCase::Type SearchCase, ESearchDir::Type SearchDir, int32 StartPosition) const
-{
-	CORE_CHECKF(SubStrLen >= 0, TEXT("Invalid SubStrLen %d"), SubStrLen);
-
-	if (SearchDir == ESearchDir::FromStart)
-	{
-		const WIDECHAR* Start = **this;
-		int32 RemainingLength = Len();
-		if (StartPosition != INDEX_NONE && RemainingLength > 0)
-		{
-			const WIDECHAR* End = Start + RemainingLength;
-			Start += CoreClamp(StartPosition, 0, RemainingLength - 1);
-			RemainingLength = static_cast<int32>(End - Start);
-		}
-
-		const WIDECHAR* Tmp = (SearchCase == ESearchCase::IgnoreCase)
-			? TCString<WIDECHAR>::Strnistr(Start, RemainingLength, SubStr, SubStrLen)
-			: TCString<WIDECHAR>::Strnstr(Start, RemainingLength, SubStr, SubStrLen);
-
-		return Tmp ? static_cast<int32>(Tmp - **this) : INDEX_NONE;
-	}
-	else
-	{
-		if (SearchCase == ESearchCase::IgnoreCase)
-		{
-			return ToUpper().Find(FKrnlString<PoolType>(SubStrLen, SubStr).ToUpper(), ESearchCase::CaseSecsitive, SearchDir, StartPosition);
-		}
-		else
-		{
-			const int32 SearchStringLength = CoreMax(1, SubStrLen);
-
-			if (StartPosition == INDEX_NONE || StartPosition >= Len())
-			{
-				StartPosition = Len();
-			}
-
-			for (int32 I = StartPosition - SearchStringLength; I >= 0; --I)
-			{
-				int32 J = 0;
-				for (; J != SubStrLen; ++J)
-				{
-					if ((*this)[I + J] != SubStr[J])
-					{
-						break;
-					}
-				}
-
-				if (J == SubStrLen)
-				{
-					return I;
-				}
-			}
-
-			return INDEX_NONE;
-		}
-	}
-}
-
-template <EPoolType PoolType>
 bool FKrnlString<PoolType>::Split(const FKrnlString& InS, FKrnlString* LeftS, FKrnlString* RightS, ESearchCase::Type SearchCase, ESearchDir::Type SearchDir) const
 {
 	CORE_CHECK(LeftS != RightS || LeftS == nullptr);
 
-	int32 InPos = Find(InS, SearchCase, SearchDir);
-
-	if (InPos < 0) { return false; }
-
-	if (LeftS)
+	FStringView Prefix, Suffix;
+	if (!AsView().Split(InS.AsView(), &Prefix, &Suffix, SearchCase, SearchDir))
 	{
-		if (LeftS != this)
-		{
-			*LeftS = Left(InPos);
-			if (RightS) { *RightS = Mid(InPos + InS.Len()); }
-		}
-		else
-		{
-			// we know that RightS can't be this so we can safely modify it before we deal with LeftS
-			if (RightS) { *RightS = Mid(InPos + InS.Len()); }
-			*LeftS = Left(InPos);
-		}
+		return false;
 	}
-	else if (RightS)
+	// Copy the other side first when an output replaces the source buffer.
+	if (LeftS == this)
 	{
-		*RightS = Mid(InPos + InS.Len());
+		if (RightS) *RightS = CopyView(Suffix);
+		*LeftS = CopyView(Prefix);
+	}
+	else
+	{
+		if (LeftS) *LeftS = CopyView(Prefix);
+		if (RightS) *RightS = CopyView(Suffix);
 	}
 
 	return true;
@@ -682,17 +602,6 @@ NODISCARD FKrnlString<PoolType> FKrnlString<PoolType>::RightPad(int32 ChCount) c
 	{
 		return *this;
 	}
-}
-
-template <EPoolType PoolType>
-NODISCARD bool FKrnlString<PoolType>::IsNumeric() const
-{
-	if (IsEmpty())
-	{
-		return 0;
-	}
-
-	return TCString<WIDECHAR>::IsNumeric(Data.GetData());
 }
 
 namespace Argus::Private::String
@@ -834,32 +743,3 @@ void FKrnlString<PoolType>::Reserve(int32 CharacterCount)
 	}
 }
 
-template <EPoolType PoolType>
-bool FKrnlString<PoolType>::StartsWith(const WIDECHAR* InPrefix, int32 InPrefixLen, ESearchCase::Type SearchCase) const
-{
-	if (SearchCase == ESearchCase::IgnoreCase)
-	{
-		return InPrefixLen > 0 && !TCString<WIDECHAR>::Strnicmp(**this, InPrefix, InPrefixLen);
-	}
-	else
-	{
-		return InPrefixLen > 0 && !TCString<WIDECHAR>::Strncmp(**this, InPrefix, InPrefixLen);
-	}
-}
-
-template <EPoolType PoolType>
-bool FKrnlString<PoolType>::EndsWith(const WIDECHAR* InSuffix, int32 InSuffixLen, ESearchCase::Type SearchCase) const
-{
-	if (SearchCase == ESearchCase::IgnoreCase)
-	{
-		return InSuffixLen > 0 &&
-			Len() >= InSuffixLen && 
-			!Stricmp(&(*this)[Len() - InSuffixLen], InSuffix);
-	}
-	else
-	{
-		return InSuffixLen > 0 &&
-			Len() >= InSuffixLen &&
-			!Strcmp(&(*this)[Len() - InSuffixLen], InSuffix);
-	}
-}

@@ -224,13 +224,14 @@ void FObjectCallback::FPreOperationProcessRules::ApplyRule(
 }
 
 void FObjectCallback::FPreOperationProcessRules::ApplyAgentProcessRule(
-	FDriverContext& Context, 
+	FDriverContext& Context,
+	//[[maybe_unused]] FDriverContext& Context,
 	PEPROCESS HandleOwnerProcess, 
 	PEPROCESS TargetProcess, 
 	OB_PRE_OPERATION_INFORMATION& Information
 ) noexcept
 {
-	UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(Context);
 	if (HandleOwnerProcess == TargetProcess)
 	{
 		return;
@@ -268,7 +269,7 @@ void FObjectCallback::FPreOperationProcessRules::ApplyProtectedProcessRule(
 	OB_PRE_OPERATION_INFORMATION& Information
 ) noexcept 
 {
-	UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(Context);
 	if (HandleOwnerProcess == TargetProcess)
 	{
 		return;
@@ -450,8 +451,8 @@ void FObjectCallback::FPreOperationThreadRules::ApplyProtectedThreadRule(
 	OB_PRE_OPERATION_INFORMATION& Information
 ) noexcept
 {
-	UNREFERENCED_PARAMETER(Context);
-	UNREFERENCED_PARAMETER(TargetThread);
+	CORE_UNREFERENCED_PARAMETER(Context);
+	CORE_UNREFERENCED_PARAMETER(TargetThread);
 
 	if (HandleOwnerProcess == TargetProcess)
 	{

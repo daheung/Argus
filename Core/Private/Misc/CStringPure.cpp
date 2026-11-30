@@ -86,7 +86,7 @@ CORE_C_API char* StrEmpty(char* String)
 
 CORE_C_API char* Strcpy(char* Dest, size_t DestCount, const char* Src)
 {
-    UNREFERENCED_PARAMETER(DestCount);
+    CORE_UNREFERENCED_PARAMETER(DestCount);
     return (char*)strcpy(Dest, Src);
 }
 
@@ -97,7 +97,7 @@ CORE_C_API char* Strncpy(char* Dest, const char* Src, size_t DestCount)
 
 CORE_C_API char* Strcat(char* Dest, size_t DestCount, const char* Src)
 {
-    UNREFERENCED_PARAMETER(DestCount);
+    CORE_UNREFERENCED_PARAMETER(DestCount);
     return (char*)strcat(Dest, Src);
 }
 
@@ -290,10 +290,10 @@ CORE_C_API void StrRight(char* RESTRICT Dest, const char* RESTRICT String, size_
 
 CORE_C_API void StrnRight(char* RESTRICT Dest, size_t DestSize, const char* RESTRICT String, size_t Count)
 {
-    UNREFERENCED_PARAMETER(Dest);
-    UNREFERENCED_PARAMETER(DestSize);
-    UNREFERENCED_PARAMETER(String);
-    UNREFERENCED_PARAMETER(Count);
+    CORE_UNREFERENCED_PARAMETER(Dest);
+    CORE_UNREFERENCED_PARAMETER(DestSize);
+    CORE_UNREFERENCED_PARAMETER(String);
+    CORE_UNREFERENCED_PARAMETER(Count);
 }
 
 CORE_C_API const char* Strnistr(const char* Str, int32 InStrLen, const char* Find, int32 FindLen)

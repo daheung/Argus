@@ -44,51 +44,6 @@ namespace Argus::Policy
 		Count			= 30
 	};
 
-	// logsource.service identifies the event's provider/channel qualifier.
-	// None means that the rule has no service restriction. Append new wire IDs.
-	enum class EEventServiceType : uint8
-	{
-		None = 0,
-		Application = 1,
-		AppLocker = 2,
-		AppModelRuntime = 3,
-		AppXDeploymentServer = 4,
-		AppXPackagingOm = 5,
-		BitsClient = 6,
-		Capi2 = 7,
-		CertificateServicesClientLifecycleSystem = 8,
-		CodeIntegrityOperational = 9,
-		DiagnosisScripted = 10,
-		DnsClient = 11,
-		DnsServer = 12,
-		DnsServerAnalytic = 13,
-		DriverFramework = 14,
-		FirewallAs = 15,
-		IisConfiguration = 16,
-		Ldap = 17,
-		LsaServer = 18,
-		MicrosoftServiceBusClient = 19,
-		MsExchangeManagement = 20,
-		Ntlm = 21,
-		OpenSsh = 22,
-		PowerShellClassic = 23,
-		PrintServiceAdmin = 24,
-		PrintServiceOperational = 25,
-		Security = 26,
-		SecurityMitigations = 27,
-		ShellCore = 28,
-		SmbClientConnectivity = 29,
-		SmbClientSecurity = 30,
-		SmbServerConnectivity = 31,
-		Sysmon = 32,
-		System = 33,
-		TaskScheduler = 34,
-		TerminalServicesLocalSessionManager = 35,
-		WinDefend = 36,
-		Wmi = 37,
-		Count = 38
-	};
-
 	enum class EEventFieldType : uint16
 	{
 		Invalid = 0,
@@ -369,8 +324,4 @@ namespace Argus::Policy
 		return Field > EEventFieldType::Invalid && Field < EEventFieldType::Count;
 	}
 
-	inline constexpr bool IsEventServiceType(EEventServiceType Service) noexcept
-	{
-		return Service < EEventServiceType::Count;
-	}
 }

@@ -9,6 +9,8 @@ namespace Argus::Minifilter
 {
 	struct FCleanupOperationDescriptor
 	{
+		static constexpr const char* OperationName = "cleanup";
+
 		uint64 OperationId = 0;
 
 		uint32 RequestorPid = 0;
@@ -27,4 +29,5 @@ namespace Argus::Minifilter
 using FCleanupOperationContainer = FOperationContainer<
 	Argus::Minifilter::FCleanupOperationDescriptor,
 	EPoolType::NonPaged,
-	EContainerLockType::Spinlock>;
+	EContainerLockType::Spinlock,
+	EOperationContainerTimingKind::Cleanup>;

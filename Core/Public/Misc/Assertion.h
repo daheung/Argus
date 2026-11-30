@@ -11,7 +11,14 @@
 CORE_C_API void ReportAssertionFailure(const char* Expression, const char* Message, const char* File, int32 Line);
 CORE_C_API void ReportAssertionFailureFmt(const char* Expression, const char* Message, const char* File, int32 Line, ...);
 
-#if defined(_MSC_VER)
+#if defined(_KERNEL_MODE)
+    #if defined(NDEBUG)
+        #define DEBUG_BREAK() ((void)0)
+    #else
+        CORE_C_API void BreakIfKernelDebuggerAttached(void);
+        #define DEBUG_BREAK() BreakIfKernelDebuggerAttached()
+    #endif
+#elif defined(_MSC_VER)
     #include <intrin.h>
 
     // Q: Why is there a __nop() before __debugbreak()?

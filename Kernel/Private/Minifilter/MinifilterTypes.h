@@ -6,7 +6,7 @@ namespace Argus::Minifilter
 {
 	struct FMinifilterContext
 	{
-		uint64 ContextId;
+		uint64 ContextId;	// Handle Stream Context
 		uint32 ContextProcessId;
 		int64  ContextProcessCreatedAt;
 		int64  ContextCreatedAt;

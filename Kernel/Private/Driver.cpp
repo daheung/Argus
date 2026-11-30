@@ -112,7 +112,7 @@ static NTSTATUS HandleRegistryCallbackFunc(void* Context, void* ArgumentA, void*
 
 NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept
 {
-	UNREFERENCED_PARAMETER(RegistryPath);
+	CORE_UNREFERENCED_PARAMETER(RegistryPath);
 
 	NTSTATUS Status = STATUS_SUCCESS;
 	
@@ -259,39 +259,39 @@ namespace Driver
 	
 	NTSTATUS FLTAPI ArgusFilterUnload(FLT_FILTER_UNLOAD_FLAGS Flags)
 	{
-		UNREFERENCED_PARAMETER(Flags);
+		CORE_UNREFERENCED_PARAMETER(Flags);
 		CleanupDriver();
 		return STATUS_SUCCESS;
 	}
 
 	NTSTATUS ArgusCreateClose(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	{
-		UNREFERENCED_PARAMETER(DeviceObject);
+		CORE_UNREFERENCED_PARAMETER(DeviceObject);
 		return Driver::Private::CompleteRequest(Irp, STATUS_SUCCESS, 0);
 	}
 
 	NTSTATUS ArgusRead(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	{
-		UNREFERENCED_PARAMETER(DeviceObject);
+		CORE_UNREFERENCED_PARAMETER(DeviceObject);
 		return Driver::Private::CompleteRequest(Irp, STATUS_SUCCESS, 0);
 	}
 
 	NTSTATUS ArgusWrite(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	{
-		UNREFERENCED_PARAMETER(DeviceObject);
+		CORE_UNREFERENCED_PARAMETER(DeviceObject);
 		return Driver::Private::CompleteRequest(Irp, STATUS_SUCCESS, 0);
 	}
 
 	void ArgusUnload(PDRIVER_OBJECT DriverObject)
 	{
-		UNREFERENCED_PARAMETER(DriverObject);
+		CORE_UNREFERENCED_PARAMETER(DriverObject);
 		CleanupDriver();
 	}
 }
 
 static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
-	UNREFERENCED_PARAMETER(RegistryPath);
+	CORE_UNREFERENCED_PARAMETER(RegistryPath);
 
 	Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "driver.start",
 		"version=%d.%d.%d\n", MAJOR_VERSION, MINOR_VERSION, PATCH_VERSION);
@@ -302,6 +302,11 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 		return STATUS_INSUFFICIENT_RESOURCES;
 	}
 	ConstructItem(GDriverContext, 'erCk');
+	if (!GDriverContext->GetSecurityManager().InitializeStorage())
+	{
+		CleanupDriver();
+		return STATUS_INSUFFICIENT_RESOURCES;
+	}
 
 	PDEVICE_OBJECT DeviceObject = nullptr;
 	UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\Argus");

@@ -13,7 +13,7 @@ namespace Argus::Memory
 		NODISCARD static void* MallocWithAlign(POOL_FLAGS PoolFlags, SIZE_T Size, SIZE_T Alignment, ULONG Tag) noexcept;
 
 		template <EPoolType PoolType>
-		NODISCARD static void* Malloc(SIZE_T Size, ULONG Tag) noexcept
+		NODISCARD static FORCEINLINE void* Malloc(SIZE_T Size, ULONG Tag) noexcept
 		{
 			static_assert(PoolType == EPoolType::Paged || PoolType == EPoolType::NonPaged, "Unsupported kernel pool type");
 
@@ -23,7 +23,7 @@ namespace Argus::Memory
 		}
 
 		template <EPoolType PoolType>
-		NODISCARD static void* MallocAlignment(SIZE_T Size, SIZE_T Alignment, ULONG Tag) noexcept
+		NODISCARD static FORCEINLINE void* MallocAlignment(SIZE_T Size, SIZE_T Alignment, ULONG Tag) noexcept
 		{
 			static_assert(PoolType == EPoolType::Paged || PoolType == EPoolType::NonPaged, "Unsupported kernel pool type");
 
@@ -33,7 +33,7 @@ namespace Argus::Memory
 		}
 
 		template <EPoolType PoolType, typename T>
-		NODISCARD static T* MallocAlignment(ULONG Tag) noexcept
+		NODISCARD static FORCEINLINE T* MallocAlignment(ULONG Tag) noexcept
 		{
 			return static_cast<T*>(MallocAlignment<PoolType>(sizeof(T), alignof(T), Tag));
 		}
