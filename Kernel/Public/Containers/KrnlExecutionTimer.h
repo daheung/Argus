@@ -43,18 +43,18 @@ public:
 
 	struct FSample
 	{
-		uint32 DepthBefore;
+		uint32 NumBefore;
 		uint64 ElapsedTicks;
 	};
 
 	// Capture depth under the lock, then time only the operation. The caller
 	// receives the completed sample after the guard has released the lock.
-	template <typename GuardType, typename LockType, typename DepthType, typename FuncType, typename... ArgsType>
-	static FORCEINLINE auto Measure(LockType& Lock, DepthType&& GetDepth, FSample& Sample, FuncType&& Func, ArgsType&&... Args) noexcept
+	template <typename GuardType, typename LockType, typename NumType, typename FuncType, typename... ArgsType>
+	static FORCEINLINE auto Measure(LockType& Lock, NumType&& GetNum, FSample& Sample, FuncType&& Func, ArgsType&&... Args) noexcept
 		-> decltype(Invoke(Forward<FuncType>(Func), Forward<ArgsType>(Args)...))
 	{
 		GuardType Guard(Lock);
-		Sample.DepthBefore = static_cast<uint32>(::Invoke(Forward<DepthType>(GetDepth)));
+		Sample.NumBefore = static_cast<uint32>(::Invoke(Forward<NumType>(GetNum)));
 
 		FKrnlExecutionTimer Timer;
 		Timer.Start();

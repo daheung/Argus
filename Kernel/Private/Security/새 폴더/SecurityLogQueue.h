@@ -185,7 +185,7 @@ public:
 	}
 
 	static constexpr uint32 Capacity = 256;
-	static_assert(Capacity <= FTiming::DepthMask, "Queue depth must fit in timing sample");
+	static_assert(Capacity <= FTiming::NumMask, "Queue count must fit in timing sample");
 
 private:
 	TSpscCircularQueue<EPoolType::NonPaged, FQueuedSecurityLog> Queue;

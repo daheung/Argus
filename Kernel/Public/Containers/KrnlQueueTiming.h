@@ -7,14 +7,14 @@ struct FKrnlLockTiming
 	uint64 Samples = 0;
 	uint64 MaxTicks = 0;
 	uint64 MaxMicroseconds = 0;
-	uint32 DepthBeforeMax = 0;
+	uint32 NumBeforeMax = 0;
 	uint64 AverageNanoseconds = 0;
 	uint32 MedianMicroseconds = 0;
 	bool bMedianIsLowerBound = false;
 };
 
 // Statistics are optional. A missed allocation must never prevent a queue operation.
-template <typename OperationType, uint32 DepthBits, bool Enabled = true>
+template <typename OperationType, uint32 NumBits, bool Enabled = true>
 class TKrnlQueueTiming
 {
 	static constexpr uint32 Count = static_cast<uint32>(OperationType::Count);
@@ -25,17 +25,19 @@ class TKrnlQueueTiming
 		static constexpr uint32 HistogramBucketCount = 256;
 		volatile LONG64 Samples = 0;
 		volatile LONG64 TotalTicks = 0;
-		volatile LONG64 MaxTicksAndDepth = 0;
+		volatile LONG64 MaxTicksAndNum = 0;
 		volatile LONG64 MicrosecondHistogram[HistogramBucketCount]{};
 	};
 
 	struct FStorage { FTimingCounters Entries[Count]; };
 
 public:
-	static constexpr uint64 DepthMask = (uint64{1} << DepthBits) - 1;
+	static constexpr uint64 NumMask = (uint64{ 1 } << NumBits) - 1;
 
 	TKrnlQueueTiming(const char* InLabel, const char* const (&InNames)[Count], bool InWarnOnSlow) noexcept
-		: Label(InLabel), Names(InNames), WarnOnSlow(InWarnOnSlow)
+		: Label(InLabel)
+		, Names(InNames)
+		, WarnOnSlow(InWarnOnSlow)
 	{
 		if constexpr (Enabled)
 		{
@@ -63,11 +65,13 @@ public:
 					Print(Index, Snapshot, true, false);
 				}
 			}
+
 			DestructItem(Storage);
 			ExFreePoolWithTag(Storage, 'mTqK');
 		}
 	}
 
+public:
 	template <typename GuardType, typename LockType, typename QueueType, typename FuncType>
 	auto Measure(LockType& Lock, const QueueType& Queue, OperationType Operation, FuncType&& Func) const noexcept
 	{
@@ -78,10 +82,11 @@ public:
 				FKrnlExecutionTimer::FSample Sample{};
 				auto Result = FKrnlExecutionTimer::Measure<GuardType>(Lock,
 					[&Queue]() noexcept { return Queue.Num(); }, Sample, Forward<FuncType>(Func));
-				Record(Operation, Sample.ElapsedTicks, Sample.DepthBefore);
+				Record(Operation, Sample.ElapsedTicks, Sample.NumBefore);
 				return Result;
 			}
 		}
+
 		GuardType Guard(Lock);
 		return ::Invoke(Forward<FuncType>(Func));
 	}
@@ -97,9 +102,9 @@ public:
 		auto& Counters = Storage->Entries[Index];
 		const uint64 Samples = static_cast<uint64>(InterlockedCompareExchange64(&Counters.Samples, 0, 0));
 		const uint64 TotalTicks = static_cast<uint64>(InterlockedCompareExchange64(&Counters.TotalTicks, 0, 0));
-		const uint64 PackedMax = static_cast<uint64>(InterlockedCompareExchange64(&Counters.MaxTicksAndDepth, 0, 0));
-		const uint64 MaxTicks = PackedMax >> DepthBits;
-		const uint32 DepthBeforeMax = static_cast<uint32>(PackedMax & DepthMask);
+		const uint64 PackedMax = static_cast<uint64>(InterlockedCompareExchange64(&Counters.MaxTicksAndNum, 0, 0));
+		const uint64 MaxTicks = PackedMax >> NumBits;
+		const uint32 NumBeforeMax = static_cast<uint32>(PackedMax & NumMask);
 		const uint64 AverageTicks = Samples != 0 ? TotalTicks / Samples : 0;
 		const uint64 AverageNanoseconds = AverageTicks <= MAX_uint64 / 1000000000
 			&& CounterFrequency != 0 ? AverageTicks * 1000000000 / CounterFrequency : 0;
@@ -132,16 +137,16 @@ public:
 			bMedianIsLowerBound = UpperBucket == FTimingCounters::HistogramBucketCount - 1;
 		}
 		return { Samples, MaxTicks, FKrnlExecutionTimer::TicksToMicroseconds(MaxTicks, CounterFrequency),
-			DepthBeforeMax, AverageNanoseconds, Median, bMedianIsLowerBound };
+			NumBeforeMax, AverageNanoseconds, Median, bMedianIsLowerBound };
 	}
 
 private:
-	void Record(OperationType Operation, uint64 ElapsedTicks, uint32 DepthBefore) const noexcept
+	void Record(OperationType Operation, uint64 ElapsedTicks, uint32 NumBefore) const noexcept
 	{
 		const uint32 Index = static_cast<uint32>(Operation);
 		if (Index >= static_cast<uint32>(OperationType::Count)
-			|| ElapsedTicks > (static_cast<uint64>(MAX_int64) >> DepthBits)
-			|| DepthBefore > DepthMask)
+			|| ElapsedTicks > (static_cast<uint64>(MAX_int64) >> NumBits)
+			|| NumBefore > NumMask)
 		{
 			return;
 		}
@@ -153,11 +158,11 @@ private:
 		(void)InterlockedExchangeAdd64(&Counters.TotalTicks, static_cast<LONG64>(ElapsedTicks));
 		(void)InterlockedIncrement64(&Counters.MicrosecondHistogram[Bucket]);
 		const LONG64 Samples = InterlockedIncrement64(&Counters.Samples);
-		const LONG64 PackedSample = static_cast<LONG64>((ElapsedTicks << DepthBits) | DepthBefore);
-		LONG64 PreviousMax = InterlockedCompareExchange64(&Counters.MaxTicksAndDepth, 0, 0);
-		while (ElapsedTicks > (static_cast<uint64>(PreviousMax) >> DepthBits))
+		const LONG64 PackedSample = static_cast<LONG64>((ElapsedTicks << NumBits) | NumBefore);
+		LONG64 PreviousMax = InterlockedCompareExchange64(&Counters.MaxTicksAndNum, 0, 0);
+		while (ElapsedTicks > (static_cast<uint64>(PreviousMax) >> NumBits))
 		{
-			const LONG64 Observed = InterlockedCompareExchange64(&Counters.MaxTicksAndDepth, PackedSample, PreviousMax);
+			const LONG64 Observed = InterlockedCompareExchange64(&Counters.MaxTicksAndNum, PackedSample, PreviousMax);
 			if (Observed == PreviousMax)
 			{
 				if (Samples == 1 || Microseconds >= LockWarningMicroseconds)
@@ -165,7 +170,7 @@ private:
 					auto Snapshot = GetLockTiming(Operation);
 					Snapshot.MaxMicroseconds = Microseconds;
 					Snapshot.MaxTicks = ElapsedTicks;
-					Snapshot.DepthBeforeMax = DepthBefore;
+					Snapshot.NumBeforeMax = NumBefore;
 					Print(Index, Snapshot, false, WarnOnSlow && Microseconds >= LockWarningMicroseconds);
 				}
 				break;
@@ -174,20 +179,20 @@ private:
 		}
 	}
 
-	void Print(uint32 Index, const FKrnlLockTiming& Snapshot, bool Summary, bool Warning) const noexcept
+	FORCEINLINE void Print(uint32 Index, const FKrnlLockTiming& Snapshot, bool Summary, bool Warning) const noexcept
 	{
 		DbgPrintEx(DPFLTR_IHVDRIVER_ID, Warning ? DPFLTR_WARNING_LEVEL : DPFLTR_INFO_LEVEL,
-			"[Argus] %s lock%s %s max=%I64u us ticks=%I64u depth_before_max=%lu "
+			"[Argus] %s lock%s %s max=%I64u us ticks=%I64u num_before_max=%lu "
 			"avg=%I64u.%03I64u us median=%s%lu us samples=%I64u\n",
 			Label, Summary ? " summary" : "", Names[Index],
-			static_cast<unsigned long long>(Snapshot.MaxMicroseconds),
-			static_cast<unsigned long long>(Snapshot.MaxTicks),
-			static_cast<unsigned long>(Snapshot.DepthBeforeMax),
-			static_cast<unsigned long long>(Snapshot.AverageNanoseconds / 1000),
-			static_cast<unsigned long long>(Snapshot.AverageNanoseconds % 1000),
+			static_cast<uint64>(Snapshot.MaxMicroseconds),
+			static_cast<uint64>(Snapshot.MaxTicks),
+			static_cast<uint32>(Snapshot.NumBeforeMax),
+			static_cast<uint64>(Snapshot.AverageNanoseconds / 1000),
+			static_cast<uint64>(Snapshot.AverageNanoseconds % 1000),
 			Snapshot.bMedianIsLowerBound ? ">=" : "",
-			static_cast<unsigned long>(Snapshot.MedianMicroseconds),
-			static_cast<unsigned long long>(Snapshot.Samples));
+			static_cast<uint32>(Snapshot.MedianMicroseconds),
+			static_cast<uint64>(Snapshot.Samples));
 	}
 
 	const char* Label;

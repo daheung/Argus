@@ -39,6 +39,8 @@ namespace Argus::Policy
 		EnumDirectory		= 1u << 6,
 		SetInformatin		= 1u << 7,
 		SetSecurity			= 1u << 8,
+		Cleanup             = 1u << 9,
+		Close               = 1u << 10,
 	};
 
 	constexpr EMinifilterPolicyOperationFlags operator~(const EMinifilterPolicyOperationFlags& Flags) noexcept

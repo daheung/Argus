@@ -21,7 +21,7 @@ namespace Argus::DeviceControl
 	struct FFltIrpOperationHeader
 	{
 	public:
-		static constexpr uint32 HeaderVersion = 2u;
+		static constexpr uint32 HeaderVersion = 6u;
 
 	public:
 		uint32 Version;
@@ -60,6 +60,60 @@ namespace Argus::DeviceControl
 		EFltIrpPostOperationDecision Decision;
 		uint32 BlockStatus;
 	};
+
+	// HasCompletion marks the post-cleanup fields as valid.
+	struct FFltIrpCleanupOperationRecord
+	{
+		EMinifilterPolicyOperationFlags OperationFlags;
+		uint32 RequestorPid;
+		uint32 RequestorTid;
+		EProcessorMode ProcessorMode;
+		uint8 HasCompletion;
+		uint16 Reserved;
+		uint64 OperationId;
+		int64 ObservedAt;
+		int64 CompletionObservedAt;
+		uint64 CompletionInformation;
+		uint32 CompletionStatus;
+		uint32 ReservedTail;
+	};
+	static_assert(sizeof(FFltIrpCleanupOperationRecord) == 56);
+
+	struct FFltIrpCloseOperationRecord
+	{
+		EMinifilterPolicyOperationFlags OperationFlags;
+		uint32 RequestorPid;
+		uint32 RequestorTid;
+		EProcessorMode ProcessorMode;
+		uint8 Reserved[3];
+		uint64 OperationId;
+		int64 ObservedAt;
+	};
+	static_assert(sizeof(FFltIrpCloseOperationRecord) == 32);
+
+	// Completion fields are valid only when bIsCompletionWrite is set.
+	struct FFltIrpWriteOperationRecord
+	{
+		EMinifilterPolicyOperationFlags OperationFlags;
+		uint32 RequestorPid;
+		uint32 RequestorTid;
+		uint32 RequestedBytes;
+		uint64 OperationId; // Stream-handle context shared with CREATE.
+		int64 ByteOffset;
+		int64 ObservedAt;
+		int64 CompletionObservedAt;
+		uint64 CompletionInformation;
+		uint32 CompletionStatus;
+		EProcessorMode ProcessorMode;
+		uint8 bIsFastIo;
+		uint8 bIsPagingIo;
+		uint8 bIsMinifilterGeneratedIo;
+		uint8 bIsReissued;
+		uint8 bIsWriteThrough;
+		uint8 bIsCompletionWrite;
+		uint8 Reserved[5];
+	};
+	static_assert(sizeof(FFltIrpWriteOperationRecord) == 72);
 
 	// Fixed-size READ payload. Completion fields are valid only when bIsCompletionRead is set.
 	struct FFltIrpReadOperationRecord
@@ -195,23 +249,11 @@ namespace Argus::DeviceControl
 		/* CREATE completion NTSTATUS stored as a 32-bit value. */
 		uint32 CompletionStatus;
 
-		/* Matching CLOSE pre-operation time in UTC 100-ns intervals; valid when bWasIrpClosed is true. */
-		int64 IrpClosedAt;
+		/* Stream-handle context shared by independent events, or 0 if unavailable. */
+		uint64 OperationId;
 
-		/* Whether a matching IRP_MJ_CLOSE was collected before CREATE retrieval. */
-		bool bWasIrpClosed;
-
-		/* Matching CLEANUP post-operation time in UTC 100-ns intervals; valid when bWasIrpCleanedUp is true. */
-		int64 IrpCleanupCompletionAt;
-
-		/* Raw IoStatus.Information from matching CLEANUP; valid when bWasIrpCleanedUp is true. */
-		uint64 IrpCleanupCompletionInformation;
-
-		/* Matching CLEANUP NTSTATUS as a 32-bit value; valid when bWasIrpCleanedUp is true. */
-		uint32 IrpCleanupCompletionStatus;
-		
-		/* Whether a matching IRP_MJ_CLEANUP was collected before CREATE retrieval. */
-		bool bWasIrpCleanedUp;
+		/* Zero-filled reserved bytes in the v6 CREATE record. */
+		uint8 Reserved[29];
 
 		/* FILE_SYNCHRONOUS_IO_ALERT or FILE_SYNCHRONOUS_IO_NONALERT was requested. */
 		bool bIsSynchronous;

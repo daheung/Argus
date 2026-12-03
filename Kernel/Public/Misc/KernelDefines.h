@@ -15,4 +15,9 @@
 
 #define MAJOR_VERSION 0x01
 #define MINOR_VERSION 0x04
-#define PATCH_VERSION 0x08
+#define PATCH_VERSION 0x12
+
+#if !defined(NDEBUG)
+	#define DEBUG
+	#define _DEBUG
+#endif

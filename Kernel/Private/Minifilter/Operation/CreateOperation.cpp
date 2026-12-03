@@ -20,12 +20,12 @@ namespace
 	}
 
 	void CaptureVolumeName(PFLT_VOLUME Volume, FString<>& OutName,
-		Argus::Minifilter::EOperationStringStatus& OutStatus) noexcept
+		Argus::DeviceControl::EStringStatus& OutStatus) noexcept
 	{
-		using Argus::Minifilter::EOperationStringStatus;
+		using Argus::DeviceControl::EStringStatus;
 		if (Volume == nullptr)
 		{
-			OutStatus = EOperationStringStatus::Unavailable;
+			OutStatus = EStringStatus::Unavailable;
 			return;
 		}
 
@@ -34,7 +34,7 @@ namespace
 		if (SizeStatus != STATUS_BUFFER_TOO_SMALL || RequiredBytes == 0 ||
 			RequiredBytes > TNumericLimits<uint16>::Max())
 		{
-			OutStatus = EOperationStringStatus::Unavailable;
+			OutStatus = EStringStatus::Unavailable;
 			return;
 		}
 
@@ -43,7 +43,7 @@ namespace
 		Name.Buffer = static_cast<PWCH>(ExAllocatePool2(POOL_FLAG_PAGED, RequiredBytes, VolumeNameTag));
 		if (Name.Buffer == nullptr)
 		{
-			OutStatus = EOperationStringStatus::AllocationFailed;
+			OutStatus = EStringStatus::AllocationFailed;
 			return;
 		}
 
@@ -52,20 +52,20 @@ namespace
 		{
 			OutStatus = OutName.InitializeWithLength(Name.Buffer,
 				static_cast<int32>(Name.Length / sizeof(WCHAR)))
-				? EOperationStringStatus::Captured
-				: EOperationStringStatus::AllocationFailed;
+				? EStringStatus::Captured
+				: EStringStatus::AllocationFailed;
 		}
 		else
 		{
-			OutStatus = EOperationStringStatus::Unavailable;
+			OutStatus = EStringStatus::Unavailable;
 		}
 		ExFreePoolWithTag(Name.Buffer, VolumeNameTag);
 	}
 
 	void CaptureFilePathName(PFLT_CALLBACK_DATA CallbackData, FLT_FILE_NAME_OPTIONS NameOptions,
-		FString<>& OutName, Argus::Minifilter::EOperationStringStatus& OutStatus) noexcept
+		FString<>& OutName, Argus::DeviceControl::EStringStatus& OutStatus) noexcept
 	{
-		using Argus::Minifilter::EOperationStringStatus;
+		using Argus::DeviceControl::EStringStatus;
 		PFLT_FILE_NAME_INFORMATION NameInformation = nullptr;
 		const NTSTATUS Status = FltGetFileNameInformation(CallbackData, NameOptions, &NameInformation);
 		if (NT_SUCCESS(Status) && NameInformation != nullptr)
@@ -74,20 +74,20 @@ namespace
 			{
 				OutStatus = OutName.InitializeWithLength(NameInformation->Name.Buffer,
 					static_cast<int32>(NameInformation->Name.Length / sizeof(WCHAR)))
-					? EOperationStringStatus::Captured
-					: EOperationStringStatus::AllocationFailed;
+					? EStringStatus::Captured
+					: EStringStatus::AllocationFailed;
 			}
 			else
 			{
-				OutStatus = EOperationStringStatus::Unavailable;
+				OutStatus = EStringStatus::Unavailable;
 			}
 			FltReleaseFileNameInformation(NameInformation);
 		}
 		else
 		{
 			OutStatus = Status == STATUS_INSUFFICIENT_RESOURCES
-				? EOperationStringStatus::AllocationFailed
-				: EOperationStringStatus::Unavailable;
+				? EStringStatus::AllocationFailed
+				: EStringStatus::Unavailable;
 		}
 	}
 
@@ -347,8 +347,7 @@ FLT_POSTOP_CALLBACK_STATUS FCreateOperation::OnPostOperationFilterPassiveCallbac
 			Descriptor.CompletionFilePathName, Descriptor.CompletionFilePathNameStatus);
 	}
 
-	FCreateOperationContainer& Container = Filter.GetOperationContainer().Get<Argus::Minifilter::EOperation::Create>();
-	Container.Push(MoveTemp(Descriptor));
+	Filter.GetOperationContainer().PushAgentRecord<Argus::Minifilter::EOperation::Create>(MoveTemp(Descriptor));
 	ReleaseCreateContext(Context);
 
 	return FLT_POSTOP_FINISHED_PROCESSING;

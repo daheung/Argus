@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include <ShlObj.h>
+#include <TraceLoggingProvider.h>
 
 #include "Core/Public/DeviceControl/DeviceControlDefines.h"
 #include "Core/Public/DeviceControl/Protocols/ImageNotifyProtorol.h"
@@ -17,16 +18,40 @@
 #include <cstdarg>
 #include <atomic>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cwchar>
 #include <share.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+TRACELOGGING_DEFINE_PROVIDER(GArgusAgentTrace, "Argus.Agent",
+	(0xca079dd5, 0xcb28, 0x4484, 0xae, 0x27, 0x0c, 0x1b, 0x8a, 0xc0, 0x6b, 0xf5));
+
 namespace
 {
+	struct FAgentTraceRegistration
+	{
+		FAgentTraceRegistration() noexcept { TraceLoggingRegister(GArgusAgentTrace); }
+		~FAgentTraceRegistration() { TraceLoggingUnregister(GArgusAgentTrace); }
+	};
+
 	constexpr DWORD PollIntervalMs = 1000;
+	constexpr DWORD ActiveFilePollMs = 10;
+
+	constexpr DWORD NextFilePollDelayMs(DWORD PreviousMs, bool HadFileRecords) noexcept
+	{
+		if (HadFileRecords || PreviousMs == 0)
+		{
+			return ActiveFilePollMs;
+		}
+		return PreviousMs >= PollIntervalMs / 2 ? PollIntervalMs : PreviousMs * 2;
+	}
 	constexpr int32 SlotsPerRequest = 64;
+	constexpr uint32 FltRecordsPerRequest = 256;
 	constexpr int32 MaxBatchesPerPoll = 16;
 	constexpr size_t ProcessInitialBufferBytes = 64u * 1024u;
 	// The callback supplies at most two UNICODE_STRING payloads per record.
@@ -34,11 +59,11 @@ namespace
 	constexpr size_t RegistryInitialBufferBytes = 64u * 1024u;
 	// A record holds at most two UNICODE_STRING names, each with a 16-bit byte length.
 	constexpr size_t RegistryMaxBufferBytes = 256u * 1024u;
-	constexpr size_t FltInitialBufferBytes = 64u * 1024u;
+	constexpr size_t FltInitialBufferBytes = 256u * 1024u;
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 4;
-	constexpr uint32 AgentPatchVersion = 8;
+	constexpr uint32 AgentPatchVersion = 19;
 	constexpr WCHAR ProtectedExecutableName[] = L"maruexe.local.exe";
 	constexpr WCHAR AgentServiceName[] = L"ArgusAgent";
 	std::atomic<HANDLE> GStopEvent{ nullptr };
@@ -194,17 +219,102 @@ namespace
 		return Buffer;
 	}
 
+	// All log helpers invoked while handling one reply share its ordered output.
+	class FReplyLogBatch;
+	thread_local FReplyLogBatch* GReplyLogBatch = nullptr;
+
+	class FReplyLogBatch
+	{
+	public:
+		FReplyLogBatch() noexcept { GReplyLogBatch = this; }
+		FReplyLogBatch(const FReplyLogBatch&) = delete;
+		FReplyLogBatch& operator=(const FReplyLogBatch&) = delete;
+
+		~FReplyLogBatch()
+		{
+			Flush();
+			GReplyLogBatch = nullptr;
+		}
+
+		void Flush()
+		{
+			if (!Text.empty())
+			{
+				std::fwrite(Text.data(), 1, Text.size(), Output);
+				Text.clear();
+			}
+		}
+
+		bool Append(FILE* Stream, const std::string& Time, const char* Level, const char* Event,
+			const char* Format, va_list Args)
+		{
+			if (Stream != Output)
+			{
+				Flush();
+				Output = Stream;
+			}
+
+			char Body[1024];
+			va_list Copy;
+			va_copy(Copy, Args);
+			const int Length = std::vsnprintf(Body, sizeof(Body), Format, Copy);
+			va_end(Copy);
+			if (Length < 0)
+			{
+				return false;
+			}
+
+			const size_t LineStart = Text.size();
+			Text.append("[Argus] ").append(Time).append(" ").append(Level).append(" agent ").append(Event).append(" ");
+			if (static_cast<size_t>(Length) < sizeof(Body))
+			{
+				Text.append(Body, Length);
+			}
+			else
+			{
+				const size_t BodyStart = Text.size();
+				Text.resize(BodyStart + Length + 1);
+				va_copy(Copy, Args);
+				const int Written = std::vsnprintf(Text.data() + BodyStart, Length + 1ull, Format, Copy);
+				va_end(Copy);
+				if (Written != Length)
+				{
+					Text.resize(LineStart);
+					return false;
+				}
+				Text.pop_back();
+			}
+			Text.push_back('\n');
+			return true;
+		}
+
+	private:
+		FILE* Output = nullptr;
+		std::string Text;
+	};
+
 	void Log(FILE* Stream, int64 TimeTicks, const char* Level, const char* Event,
 		const char* Format, ...)
 	{
 		FILE* Output = GServiceLog != nullptr ? GServiceLog : Stream;
 		const std::string Time = FormatTime(TimeTicks);
-		std::fprintf(Output, "[Argus] %s %s agent %s ", Time.c_str(), Level, Event);
 		va_list Args;
 		va_start(Args, Format);
+		if (GReplyLogBatch && GReplyLogBatch->Append(Output, Time, Level, Event, Format, Args))
+		{
+			va_end(Args);
+			return;
+		}
+		if (GReplyLogBatch)
+		{
+			GReplyLogBatch->Flush();
+		}
+		_lock_file(Output);
+		std::fprintf(Output, "[Argus] %s %s agent %s ", Time.c_str(), Level, Event);
 		std::vfprintf(Output, Format, Args);
 		va_end(Args);
 		std::fputc('\n', Output);
+		_unlock_file(Output);
 	}
 
 	std::string EscapeForLog(const std::string& Text)
@@ -647,12 +757,29 @@ namespace
 		const Argus::DeviceControl::FFltIrpOperationRP& Request,
 		Argus::DeviceControl::FFltIrpOperationHeader& Header,
 		std::vector<Argus::DeviceControl::FFltIrpCreateOperationRecord>& Records,
-		std::vector<Argus::DeviceControl::FFltIrpReadOperationRecord>& Reads)
+		std::vector<Argus::DeviceControl::FFltIrpReadOperationRecord>& Reads,
+		std::vector<Argus::DeviceControl::FFltIrpWriteOperationRecord>& Writes,
+		std::vector<Argus::DeviceControl::FFltIrpCleanupOperationRecord>& Cleanups,
+		std::vector<Argus::DeviceControl::FFltIrpCloseOperationRecord>& Closes)
 	{
 		using FHeader = Argus::DeviceControl::FFltIrpOperationHeader;
 		using FRecord = Argus::DeviceControl::FFltIrpCreateOperationRecord;
+		using FWrite = Argus::DeviceControl::FFltIrpWriteOperationRecord;
 		using FRead = Argus::DeviceControl::FFltIrpReadOperationRecord;
 		using EOperation = Argus::Policy::EMinifilterPolicyOperationFlags;
+		using FCleanup = Argus::DeviceControl::FFltIrpCleanupOperationRecord;
+		using FClose = Argus::DeviceControl::FFltIrpCloseOperationRecord;
+		size_t MinimumRecordBytes = sizeof(FRecord);
+		auto IncludeSize = [&](EOperation Flag, size_t Bytes) {
+			if (static_cast<bool>(Request.OperationFlgs & Flag) && Bytes < MinimumRecordBytes)
+			{
+				MinimumRecordBytes = Bytes;
+			}
+		};
+		IncludeSize(EOperation::Read, sizeof(FRead));
+		IncludeSize(EOperation::Write, sizeof(FWrite));
+		IncludeSize(EOperation::Cleanup, sizeof(FCleanup));
+		IncludeSize(EOperation::Close, sizeof(FClose));
 		if (BytesReturned < sizeof(FHeader))
 		{
 			return false;
@@ -663,8 +790,7 @@ namespace
 			Header.TotalCount > Request.CurRecordCount ||
 			Header.NextRecordCount > Request.NextRecordCount ||
 			(Header.NextRecordCount == 0) != (Header.NextRecordBytes == 0) ||
-			Header.NextRecordBytes < static_cast<uint64>(Header.NextRecordCount) *
-				(static_cast<bool>(Request.OperationFlgs & EOperation::Read) ? sizeof(FRead) : sizeof(FRecord)))
+			Header.NextRecordBytes < static_cast<uint64>(Header.NextRecordCount) * MinimumRecordBytes)
 		{
 			return false;
 		}
@@ -673,7 +799,7 @@ namespace
 		while (Offset < BytesReturned)
 		{
 			EOperation Operation{};
-			if (BytesReturned - Offset < sizeof(Operation) || Records.size() + Reads.size() >= Header.TotalCount)
+			if (BytesReturned - Offset < sizeof(Operation) || Records.size() + Reads.size() + Writes.size() + Cleanups.size() + Closes.size() >= Header.TotalCount)
 			{
 				return false;
 			}
@@ -681,6 +807,50 @@ namespace
 			if (!static_cast<bool>(Request.OperationFlgs & Operation))
 			{
 				return false;
+			}
+			if (Operation == EOperation::Cleanup)
+			{
+				if (BytesReturned - Offset < sizeof(FCleanup))
+				{
+					return false;
+				}
+				FCleanup Record{};
+				std::memcpy(&Record, Buffer + Offset, sizeof(Record));
+				if (Record.HasCompletion > 1)
+				{
+					return false;
+				}
+				Cleanups.push_back(Record);
+				Offset += sizeof(Record);
+				continue;
+			}
+			if (Operation == EOperation::Close)
+			{
+				if (BytesReturned - Offset < sizeof(FClose))
+				{
+					return false;
+				}
+				FClose Record{};
+				std::memcpy(&Record, Buffer + Offset, sizeof(Record));
+				Closes.push_back(Record);
+				Offset += sizeof(Record);
+				continue;
+			}
+			if (Operation == EOperation::Write)
+			{
+				if (BytesReturned - Offset < sizeof(FWrite))
+				{
+					return false;
+				}
+				FWrite Write{};
+				std::memcpy(&Write, Buffer + Offset, sizeof(Write));
+				if (Write.bIsCompletionWrite > 1 || Write.bIsWriteThrough > 1)
+				{
+					return false;
+				}
+				Writes.push_back(Write);
+				Offset += sizeof(Write);
+				continue;
 			}
 			if (Operation == EOperation::Read)
 			{
@@ -734,7 +904,7 @@ namespace
 			Records.push_back(Record);
 			Offset = NextOffset;
 		}
-		return Offset == BytesReturned && Records.size() + Reads.size() == Header.TotalCount;
+		return Offset == BytesReturned && Records.size() + Reads.size() + Writes.size() + Cleanups.size() + Closes.size() == Header.TotalCount;
 	}
 
 	std::string FormatFltString(const uint8* Buffer, const Argus::DeviceControl::FStringDescriptor& String,
@@ -754,23 +924,16 @@ namespace
 		const std::string CompletionPath = FormatFltString(Buffer, Record.CompletionFilePathName, Record.CompletionFilePathNameStatus);
 		const std::string Volume = FormatFltString(Buffer, Record.VolumeName, Record.VolumeNameStatus);
 		const std::string CompletionVolume = FormatFltString(Buffer, Record.CompletionVolumeName, Record.CompletionVolumeNameStatus);
-		const std::string CleanupAt = Record.bWasIrpCleanedUp
-			? (Record.IrpCleanupCompletionAt > 0 ? FormatTime(Record.IrpCleanupCompletionAt) : "<invalid-time>") : "<none>";
-		const std::string CloseAt = Record.bWasIrpClosed
-			? (Record.IrpClosedAt > 0 ? FormatTime(Record.IrpClosedAt) : "<invalid-time>") : "<none>";
 		Log(stdout, static_cast<int64>(Record.ObservedAt), "AUDIT", "file.create",
-			"pid=%u tid=%u mode=%u desired_access=0x%08X disposition=%u "
+			"pid=%u tid=%u mode=%u handle_context=%llu desired_access=0x%08X disposition=%u "
 			"share=0x%04X attributes=0x%04X completion_status=0x%08X "
-			"cleanup_observed=%u cleanup_at=%s close_observed=%u close_at=%s "
 			"volume_status=%s volume=\"%s\" path_status=%s path=\"%s\" "
 			"completion_volume_status=%s completion_volume=\"%s\" "
 			"completion_path_status=%s completion_path=\"%s\"",
 			Record.RequestorPid, Record.RequestorTid, static_cast<unsigned>(Record.ProcessorMode),
-			Record.FileDesiredAccess, Record.FileDisposition,
+			static_cast<unsigned long long>(Record.OperationId), Record.FileDesiredAccess, Record.FileDisposition,
 			static_cast<unsigned>(Record.FileSharedAccess), static_cast<unsigned>(Record.FileAttributes),
 			Record.CompletionStatus,
-			Record.bWasIrpCleanedUp ? 1u : 0u, CleanupAt.c_str(),
-			Record.bWasIrpClosed ? 1u : 0u, CloseAt.c_str(),
 			FltStringStatusName(Record.VolumeNameStatus), Volume.c_str(),
 			FltStringStatusName(Record.FilePathNameStatus), Path.c_str(),
 			FltStringStatusName(Record.CompletionVolumeNameStatus), CompletionVolume.c_str(),
@@ -791,6 +954,164 @@ namespace
 			Record.InternalObservedReadCount, static_cast<unsigned>(Record.bIsCompletionRead), CompletionAt.c_str(),
 			Record.CompletionStatus, static_cast<unsigned long long>(Record.CompletionInformation));
 	}
+
+	void LogFltWriteRecord(const Argus::DeviceControl::FFltIrpWriteOperationRecord& Record)
+	{
+		const std::string CompletionAt = Record.bIsCompletionWrite ? FormatTime(Record.CompletionObservedAt) : "<none>";
+		Log(stdout, Record.ObservedAt, "AUDIT", "file.write",
+			"pid=%u tid=%u mode=%u handle_context=%llu offset=%lld requested=%u fast_io=%u paging=%u "
+			"generated=%u reissued=%u write_through=%u completed=%u completion_at=%s status=0x%08X information=%llu",
+			Record.RequestorPid, Record.RequestorTid, static_cast<unsigned>(Record.ProcessorMode),
+			static_cast<unsigned long long>(Record.OperationId),
+			static_cast<long long>(Record.ByteOffset),
+			Record.RequestedBytes, static_cast<unsigned>(Record.bIsFastIo), static_cast<unsigned>(Record.bIsPagingIo),
+			static_cast<unsigned>(Record.bIsMinifilterGeneratedIo), static_cast<unsigned>(Record.bIsReissued),
+			static_cast<unsigned>(Record.bIsWriteThrough), static_cast<unsigned>(Record.bIsCompletionWrite), CompletionAt.c_str(),
+			Record.CompletionStatus, static_cast<unsigned long long>(Record.CompletionInformation));
+	}
+
+	struct FFileLogBatch
+	{
+		uint64 RequestId = 0;
+		uint64 DropCount = 0;
+		bool Combined = false;
+		std::vector<uint8> Payload;
+		std::vector<Argus::DeviceControl::FFltIrpCreateOperationRecord> Records;
+		std::vector<Argus::DeviceControl::FFltIrpReadOperationRecord> Reads;
+		std::vector<Argus::DeviceControl::FFltIrpWriteOperationRecord> Writes;
+		std::vector<Argus::DeviceControl::FFltIrpCleanupOperationRecord> Cleanups;
+		std::vector<Argus::DeviceControl::FFltIrpCloseOperationRecord> Closes;
+	};
+
+	class FFileLogWorker
+	{
+	public:
+		void Start() { Worker = std::thread(&FFileLogWorker::Run, this); }
+		~FFileLogWorker() { Finish(); }
+
+		void Finish()
+		{
+			if (Worker.joinable())
+			{
+				{
+					std::lock_guard<std::mutex> Guard(Mutex);
+					Stopping = true;
+				}
+				Ready.notify_one();
+				Worker.join();
+			}
+		}
+
+		void Enqueue(FFileLogBatch&& Batch)
+		{
+			std::unique_lock<std::mutex> Guard(Mutex);
+			if (Queue.size() == MaxQueuedBatches)
+			{
+				TraceLoggingWrite(GArgusAgentTrace, "FileLogQueueFull", TraceLoggingLevel(4), TraceLoggingKeyword(0x1),
+					TraceLoggingUInt64(Batch.RequestId, "RequestId"));
+				Space.wait(Guard, [this] { return Queue.size() < MaxQueuedBatches; });
+			}
+			const uint64 RequestId = Batch.RequestId;
+			Queue.push_back(std::move(Batch));
+			const auto Depth = static_cast<uint32>(Queue.size());
+			Guard.unlock();
+			Ready.notify_one();
+			TraceLoggingWrite(GArgusAgentTrace, "FileLogQueued", TraceLoggingLevel(4), TraceLoggingKeyword(0x1),
+				TraceLoggingUInt64(RequestId, "RequestId"), TraceLoggingUInt32(Depth, "QueueDepth"));
+		}
+
+	private:
+		void Run()
+		{
+			for (;;)
+			{
+				FFileLogBatch Batch;
+				{
+					std::unique_lock<std::mutex> Guard(Mutex);
+					Ready.wait(Guard, [this] { return Stopping || !Queue.empty(); });
+					if (Queue.empty())
+					{
+						return;
+					}
+					Batch = std::move(Queue.front());
+					Queue.pop_front();
+				}
+				Space.notify_one();
+				Write(Batch);
+				TraceLoggingWrite(GArgusAgentTrace, "FileLogBatchComplete", TraceLoggingLevel(4), TraceLoggingKeyword(0x1),
+					TraceLoggingUInt64(Batch.RequestId, "RequestId"),
+					TraceLoggingUInt32(static_cast<uint32>(Batch.Records.size() + Batch.Reads.size() + Batch.Writes.size() + Batch.Cleanups.size() + Batch.Closes.size()), "Records"));
+			}
+		}
+
+		void Write(const FFileLogBatch& Batch)
+		{
+			FReplyLogBatch ReplyLogs;
+			for (const auto& Record : Batch.Records)
+			{
+				LogFltCreateRecord(Batch.Payload.data(), Record);
+			}
+			for (const auto& Read : Batch.Reads)
+			{
+				LogFltReadRecord(Read);
+			}
+			for (const auto& Write : Batch.Writes)
+			{
+				LogFltWriteRecord(Write);
+			}
+			for (const auto& Record : Batch.Cleanups)
+			{
+				const auto CompletionAt = Record.HasCompletion ? FormatTime(Record.CompletionObservedAt) : "<none>";
+				Log(stdout, Record.ObservedAt, "AUDIT", "file.cleanup",
+					"pid=%u tid=%u handle_context=%llu completion_at=%s status=0x%08X information=%llu",
+					Record.RequestorPid, Record.RequestorTid, static_cast<unsigned long long>(Record.OperationId),
+					CompletionAt.c_str(), Record.CompletionStatus, static_cast<unsigned long long>(Record.CompletionInformation));
+			}
+			for (const auto& Record : Batch.Closes)
+			{
+				Log(stdout, Record.ObservedAt, "AUDIT", "file.close", "pid=%u tid=%u handle_context=%llu",
+					Record.RequestorPid, Record.RequestorTid, static_cast<unsigned long long>(Record.OperationId));
+			}
+			// Only the combined reply contains the aggregate drop count and backlog.
+			if (!Batch.Combined)
+			{
+				return;
+			}
+			if (!bHasFltDropCount)
+			{
+				if (Batch.DropCount != 0)
+				{
+					Log(stderr, 0, "WARN", "file.drop", "total=%llu",
+						static_cast<unsigned long long>(Batch.DropCount));
+				}
+				bHasFltDropCount = true;
+			}
+			else if (Batch.DropCount > LastFltDropCount)
+			{
+				Log(stderr, 0, "WARN", "file.drop", "delta=%llu total=%llu",
+					static_cast<unsigned long long>(Batch.DropCount - LastFltDropCount),
+					static_cast<unsigned long long>(Batch.DropCount));
+			}
+			else if (Batch.DropCount < LastFltDropCount)
+			{
+				Log(stderr, 0, "WARN", "file.drop_counter_reset",
+					"previous_total=%llu current_total=%llu",
+					static_cast<unsigned long long>(LastFltDropCount),
+					static_cast<unsigned long long>(Batch.DropCount));
+			}
+			LastFltDropCount = Batch.DropCount;
+		}
+
+		static constexpr size_t MaxQueuedBatches = 32;
+		std::mutex Mutex;
+		std::condition_variable Ready;
+		std::condition_variable Space;
+		std::deque<FFileLogBatch> Queue;
+		bool Stopping = false;
+		uint64 LastFltDropCount = 0;
+		bool bHasFltDropCount = false;
+		std::thread Worker;
+	};
 
 	const char* ProcessPolicyRoleName(Argus::Policy::EPolicyRole Role) noexcept
 	{
@@ -980,6 +1301,8 @@ static bool LoadAndRegisterRules(HANDLE Device, const std::wstring& Path, bool E
 
 static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 {
+	FAgentTraceRegistration TraceRegistration;
+	uint64 FltRequestId = 0;
 	HANDLE Device = CreateFileW(LR"(\\.\Argus)", GENERIC_READ | GENERIC_WRITE, 0, nullptr,
 		OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (Device == INVALID_HANDLE_VALUE)
@@ -1011,6 +1334,17 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 		CloseHandle(Device);
 		return 1;
 	}
+	FFileLogWorker FileLogs;
+	try
+	{
+		FileLogs.Start();
+	}
+	catch (const std::system_error& Error)
+	{
+		Log(stderr, 0, "ERROR", "file.log_worker_start_failed", "error=%d", Error.code().value());
+		CloseHandle(Device);
+		return 1;
+	}
 	if (GServiceStatusHandle != nullptr)
 	{
 		ReportServiceStatus(SERVICE_RUNNING);
@@ -1036,9 +1370,8 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 	bool bHasRegistryDropCount = false;
 	uint64 LastObjectDropCount = 0;
 	bool bHasObjectDropCount = false;
-	uint64 LastFltDropCount = 0;
-	bool bHasFltDropCount = false;
 
+	DWORD FilePollDelayMs = 0;
 	while (!IsStopRequested(StopEvent))
 	{
 		for (int32 Batch = 0; Batch < MaxBatchesPerPoll && !IsStopRequested(StopEvent); ++Batch)
@@ -1080,6 +1413,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				CloseHandle(Device);
 				return 1;
 			}
+			FReplyLogBatch ReplyLogs;
 			for (const auto& Record : Records)
 			{
 				LogProcessNotify(ProcessBuffer.data(), Record, ProtectedProcesses);
@@ -1243,6 +1577,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				CloseHandle(Device);
 				return 1;
 			}
+			FReplyLogBatch ReplyLogs;
 			for (const auto& Record : Records)
 			{
 				LogRegistryRecord(RegistryBuffer.data(), Record);
@@ -1330,6 +1665,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				CloseHandle(Device);
 				return 1;
 			}
+			FReplyLogBatch ReplyLogs;
 			for (const auto& Record : Records)
 			{
 				LogObjectOperationRecord(Record);
@@ -1362,24 +1698,60 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 				break;
 			}
 		}
+		using EFltOperation = Argus::Policy::EMinifilterPolicyOperationFlags;
+		constexpr EFltOperation DedicatedRequests[] = { EFltOperation::Read, EFltOperation::Write, EFltOperation::Cleanup, EFltOperation::Close };
+		constexpr int32 RequestsPerRound = sizeof(DedicatedRequests) / sizeof(DedicatedRequests[0]) + 1;
+		constexpr int32 MaxFileBatchesPerPoll = 4 * RequestsPerRound;
 		bool bPollAgainImmediately = false;
-		for (int32 Batch = 0; Batch < MaxBatchesPerPoll && !IsStopRequested(StopEvent); ++Batch)
+		bool bHadFileRecords = false;
+		for (int32 Batch = 0; Batch < MaxFileBatchesPerPoll && !IsStopRequested(StopEvent); ++Batch)
 		{
+			const int32 Slot = Batch % RequestsPerRound;
+			const bool IsCombinedRequest = Slot == RequestsPerRound - 1;
 			Argus::DeviceControl::FFltIrpOperationRP Request{
 				Argus::DeviceControl::FFltIrpOperationHeader::HeaderVersion,
-				static_cast<uint32>(SlotsPerRequest), static_cast<uint32>(SlotsPerRequest),
-				0, Argus::Policy::EMinifilterPolicyOperationFlags::Create
+				FltRecordsPerRequest, static_cast<uint32>(SlotsPerRequest),
+				0, IsCombinedRequest ? EFltOperation::Create : DedicatedRequests[Slot]
 			};
-			Request.OperationFlgs |= Argus::Policy::EMinifilterPolicyOperationFlags::Read;
-			DWORD BytesReturned = 0;
-			if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeFltGetIRPOperations,
-				&Request, static_cast<DWORD>(sizeof(Request)),
-				FltBuffer.data(), static_cast<DWORD>(FltBuffer.size()), &BytesReturned, nullptr))
+			if (IsCombinedRequest)
 			{
-				const DWORD Error = GetLastError();
+				// Keep lifecycle records independent when retrieving CREATE. This reply also reports all pending queues.
+				for (const auto Operation : DedicatedRequests)
+				{
+					Request.OperationFlgs |= Operation;
+				}
+			}
+			DWORD BytesReturned = 0;
+			++FltRequestId;
+			TraceLoggingWrite(GArgusAgentTrace, "FltIoctlRequest", TraceLoggingLevel(4), TraceLoggingKeyword(0x1),
+				TraceLoggingUInt64(FltRequestId, "RequestId"),
+				TraceLoggingUInt32(static_cast<uint32>(Request.OperationFlgs), "OperationFlags"),
+				TraceLoggingUInt32(Request.CurRecordCount, "RequestedRecords"),
+				TraceLoggingUInt32(static_cast<DWORD>(FltBuffer.size()), "BufferBytes"));
+			const BOOL Ok = DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeFltGetIRPOperations,
+				&Request, static_cast<DWORD>(sizeof(Request)),
+				FltBuffer.data(), static_cast<DWORD>(FltBuffer.size()), &BytesReturned, nullptr);
+			const DWORD Error = Ok ? ERROR_SUCCESS : GetLastError();
+			if (TraceLoggingProviderEnabled(GArgusAgentTrace, 4, 0x1))
+			{
+				Argus::DeviceControl::FFltIrpOperationHeader Reply{};
+				const bool HasHeader = Ok && BytesReturned >= sizeof(Reply) && BytesReturned <= FltBuffer.size();
+				if (HasHeader)
+				{
+					std::memcpy(&Reply, FltBuffer.data(), sizeof(Reply));
+				}
+				TraceLoggingWrite(GArgusAgentTrace, "FltIoctlResponse", TraceLoggingLevel(4), TraceLoggingKeyword(0x1),
+					TraceLoggingUInt64(FltRequestId, "RequestId"), TraceLoggingWinError(Error, "Win32Error"),
+					TraceLoggingUInt32(BytesReturned, "BytesReturned"), TraceLoggingBool(HasHeader, "HasHeader"),
+					TraceLoggingUInt64(Reply.TotalCount, "ReportedRecords"),
+					TraceLoggingUInt32(Reply.NextRecordCount, "NextRecordCount"));
+			}
+			if (!Ok)
+			{
 				if (Error == ERROR_NO_SYSTEM_RESOURCES)
 				{
 					Log(stderr, 0, "WARN", "ioctl.get_flt_irp_retry", "reason=resources_unavailable");
+					FilePollDelayMs = PollIntervalMs;
 					break;
 				}
 				Log(stderr, 0, "ERROR", "ioctl.get_flt_irp_failed", "win32=%lu", Error);
@@ -1395,63 +1767,55 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 			}
 
 			Argus::DeviceControl::FFltIrpOperationHeader Header{};
-			std::vector<Argus::DeviceControl::FFltIrpCreateOperationRecord> Records;
-			std::vector<Argus::DeviceControl::FFltIrpReadOperationRecord> Reads;
-			if (!ParseFltOperationBatch(FltBuffer.data(), BytesReturned, Request, Header, Records, Reads))
+			FFileLogBatch LogBatch;
+			if (!ParseFltOperationBatch(FltBuffer.data(), BytesReturned, Request, Header,
+				LogBatch.Records, LogBatch.Reads, LogBatch.Writes, LogBatch.Cleanups, LogBatch.Closes))
 			{
 				Log(stderr, 0, "ERROR", "ioctl.get_flt_irp_failed",
 					"reason=invalid_payload bytes=%lu", BytesReturned);
 				CloseHandle(Device);
 				return 1;
 			}
-			for (const auto& Record : Records)
+			LogBatch.RequestId = FltRequestId;
+			bHadFileRecords |= Header.TotalCount != 0;
+			LogBatch.Combined = IsCombinedRequest;
+			LogBatch.DropCount = Header.DropCount;
+			if (!LogBatch.Records.empty())
 			{
-				LogFltCreateRecord(FltBuffer.data(), Record);
+				// Create record strings are offsets into this exact reply.
+				LogBatch.Payload.assign(FltBuffer.begin(), FltBuffer.begin() + BytesReturned);
 			}
-			for (const auto& Read : Reads)
+			if (Header.TotalCount || IsCombinedRequest)
 			{
-				LogFltReadRecord(Read);
+				FileLogs.Enqueue(std::move(LogBatch));
 			}
-			if (!bHasFltDropCount)
+			if (!IsCombinedRequest)
 			{
-				if (Header.DropCount != 0)
-				{
-					Log(stderr, 0, "WARN", "file.drop", "total=%llu",
-						static_cast<unsigned long long>(Header.DropCount));
-				}
-				bHasFltDropCount = true;
+				continue;
 			}
-			else if (Header.DropCount > LastFltDropCount)
-			{
-				Log(stderr, 0, "WARN", "file.drop", "delta=%llu total=%llu",
-					static_cast<unsigned long long>(Header.DropCount - LastFltDropCount),
-					static_cast<unsigned long long>(Header.DropCount));
-			}
-			else if (Header.DropCount < LastFltDropCount)
-			{
-				Log(stderr, 0, "WARN", "file.drop_counter_reset",
-					"previous_total=%llu current_total=%llu",
-					static_cast<unsigned long long>(LastFltDropCount),
-					static_cast<unsigned long long>(Header.DropCount));
-			}
-			LastFltDropCount = Header.DropCount;
 			if (Header.NextRecordCount == 0)
 			{
+				// A dedicated request may already have drained the active queue.
+				FilePollDelayMs = NextFilePollDelayMs(FilePollDelayMs, bHadFileRecords);
 				break;
 			}
-			bPollAgainImmediately = Batch + 1 == MaxBatchesPerPoll;
-			if (Records.empty() && Reads.empty())
+			FilePollDelayMs = ActiveFilePollMs;
+			bPollAgainImmediately = Batch + 1 == MaxFileBatchesPerPoll;
+			if (Header.TotalCount == 0)
 			{
-				if (FltBuffer.size() == FltMaxBufferBytes)
+				// Producers can enqueue between draining the queues and sampling the pending counts.
+				const size_t PayloadCapacity = FltBuffer.size() - Header.HeaderBytes;
+				if (Header.NextRecordBytes > PayloadCapacity && FltBuffer.size() < FltMaxBufferBytes)
 				{
-					Log(stderr, 0, "ERROR", "ioctl.get_flt_irp_failed",
-						"reason=record_exceeds_buffer buffer_bytes=%zu pending=%u",
-						FltBuffer.size(), Header.NextRecordCount);
-					CloseHandle(Device);
-					return 1;
+					const size_t DoubledSize = FltBuffer.size() * 2;
+					FltBuffer.resize(DoubledSize < FltMaxBufferBytes ? DoubledSize : FltMaxBufferBytes);
+					continue;
 				}
-				const size_t DoubledSize = FltBuffer.size() * 2;
-				FltBuffer.resize(DoubledSize < FltMaxBufferBytes ? DoubledSize : FltMaxBufferBytes);
+
+				// Retry on the next poll, including when the buffer has reached its limit.
+				bPollAgainImmediately = false;
+				FilePollDelayMs = Header.NextRecordBytes > PayloadCapacity ? PollIntervalMs : ActiveFilePollMs;
+				break;
 			}
 		}
 		if (bPollAgainImmediately)
@@ -1460,13 +1824,14 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 		}
 		if (StopEvent != nullptr)
 		{
-			WaitForSingleObject(StopEvent, PollIntervalMs);
+			WaitForSingleObject(StopEvent, FilePollDelayMs);
 		}
 		else
 		{
-			Sleep(PollIntervalMs);
+			Sleep(FilePollDelayMs);
 		}
 	}
+	FileLogs.Finish();
 	Log(stdout, 0, "INFO", "service.stop", "role=agent pid=%lu", GetCurrentProcessId());
 	CloseHandle(Device);
 	return 0;

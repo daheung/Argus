@@ -21,9 +21,8 @@ namespace Argus::Allocator
             return CurrentMax;
         }
 
-        const SizeType Growth = CurrentMax / 6 > 0 
-            ? static_cast<SizeType>(CurrentMax / 6)
-            : static_cast<SizeType>(1);
+        constexpr unsigned GrowthDivisor = 6;
+        const SizeType Growth = CurrentMax / GrowthDivisor;
         const SizeType Candidate = CurrentMax > MaxSize - Growth
             ? MaxSize : CurrentMax + Growth;
         return Candidate > Required ? Candidate : Required;

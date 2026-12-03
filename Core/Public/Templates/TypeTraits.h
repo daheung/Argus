@@ -69,6 +69,25 @@ public:
 	static constexpr bool IsDerived = Value;
 };
 
+template <auto Fn, auto... Args>
+struct TIsConstexprInvocable
+{
+private:
+	typedef char No [1];
+	typedef char Yes[2];
+
+	template <auto G, auto... A, typename TEnableIf<(static_cast<void>(G(A...)), true)>::Type* = nullptr>
+	static constexpr FORCEINLINE Yes& Test(int) noexcept;
+
+	template <auto, auto...>
+	static constexpr FORCEINLINE No&  Test(...) noexcept;
+
+public:
+	static constexpr bool Value = sizeof(Test<Fn, Args...>(0)) == sizeof(Yes);
+
+	static constexpr bool IsConstexpr = Value;
+};
+
 template <typename T>
 struct TRemoveCVReference
 {

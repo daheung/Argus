@@ -31,6 +31,35 @@ struct TKernelInterlockedOps<4>
 {
 	using NativeType = typename TSelectSLongType<4>::Type;
 
+	static FORCEINLINE NativeType LoadOrdered(volatile NativeType* P, Atomic::EMemoryOrder Order) noexcept
+	{
+		if (Order == Atomic::EMemoryOrder::Relaxed)
+		{
+			return ReadNoFence(P);
+		}
+		if (Order == Atomic::EMemoryOrder::Acquire)
+		{
+			return ReadAcquire(P);
+		}
+		return Load(P);
+	}
+
+	static FORCEINLINE void StoreOrdered(volatile NativeType* P, NativeType N, Atomic::EMemoryOrder Order) noexcept
+	{
+		if (Order == Atomic::EMemoryOrder::Relaxed)
+		{
+			WriteNoFence(P, N);
+		}
+		else if (Order == Atomic::EMemoryOrder::Release)
+		{
+			WriteRelease(P, N);
+		}
+		else
+		{
+			Exchange(P, N);
+		}
+	}
+
 	static FORCEINLINE NativeType Load(volatile NativeType* P) noexcept
 	{
 		return _InterlockedCompareExchange(P, 0, 0);
@@ -56,6 +85,36 @@ template <>
 struct TKernelInterlockedOps<8>
 {
 	using NativeType = TSelectSLongType<8>::Type;
+
+	static FORCEINLINE NativeType LoadOrdered(volatile NativeType* P, Atomic::EMemoryOrder Order) noexcept
+	{
+		if (Order == Atomic::EMemoryOrder::Relaxed)
+		{
+			return ReadNoFence64(P);
+		}
+		if (Order == Atomic::EMemoryOrder::Acquire)
+		{
+			return ReadAcquire64(P);
+		}
+
+		return Load(P);
+	}
+
+	static FORCEINLINE void StoreOrdered(volatile NativeType* P, NativeType N, Atomic::EMemoryOrder Order) noexcept
+	{
+		if (Order == Atomic::EMemoryOrder::Relaxed)
+		{
+			WriteNoFence64(P, N);
+		}
+		else if (Order == Atomic::EMemoryOrder::Release)
+		{
+			WriteRelease64(P, N);
+		}
+		else
+		{
+			Exchange(P, N);
+		}
+	}
 
 	static FORCEINLINE NativeType Load(volatile NativeType* P) noexcept
 	{
@@ -89,7 +148,7 @@ class TKernelAtomicCounter
 	alignas(sizeof(NativeType)) mutable volatile NativeType Value;
 
 public:
-	explicit TKernelAtomicCounter(T Initial = 0) noexcept
+	explicit FORCEINLINE TKernelAtomicCounter(T Initial = 0) noexcept
 		: Value(static_cast<NativeType>(Initial))
 	{
 	}
@@ -99,14 +158,12 @@ public:
 
 	FORCEINLINE T load(Atomic::EMemoryOrder MemoryOrder) const noexcept
 	{
-		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
-		return static_cast<T>(Ops::Load(&Value));
+		return static_cast<T>(Ops::LoadOrdered(&Value, MemoryOrder));
 	}
 
 	FORCEINLINE void store(T NewValue, Atomic::EMemoryOrder MemoryOrder) noexcept
 	{
-		CORE_UNREFERENCED_PARAMETER(MemoryOrder);
-		Ops::Exchange(&Value, static_cast<NativeType>(NewValue));
+		Ops::StoreOrdered(&Value, static_cast<NativeType>(NewValue), MemoryOrder);
 	}
 
 	FORCEINLINE T fetch_add(T Amount, Atomic::EMemoryOrder MemoryOrder) noexcept

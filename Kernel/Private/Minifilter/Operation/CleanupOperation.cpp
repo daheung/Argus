@@ -58,8 +58,7 @@ namespace
 				Context->CompletionInformation = CallbackData->IoStatus.Information;
 				Context->CompletionStatus	   = CallbackData->IoStatus.Status;
 
-				auto& Container = Filter.GetOperationContainer().Get<Argus::Minifilter::EOperation::Cleanup>();
-				Container.Push(MoveTemp(*Context));
+				Filter.GetOperationContainer().PushAgentRecord<Argus::Minifilter::EOperation::Cleanup>(MoveTemp(*Context));
 			}
 		}
 

@@ -14,7 +14,7 @@
  *
  * @return The smallest aligned value greater than or equal to @p Value.
  */
-NODISCARD static FORCEINLINE size_t AlignUp(size_t Value, size_t Alignment)
+NODISCARD static FORCEINLINE size_t AlignUp(size_t Value, size_t Alignment) noexcept
 {
     CORE_CHECKF(Alignment != 0, "Alignment must be greater than 0.");
     CORE_CHECKF((Alignment & (Alignment - 1)) == 0, "Alignment must be a power of two.");

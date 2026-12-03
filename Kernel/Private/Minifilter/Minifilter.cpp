@@ -2,6 +2,7 @@
 #include "Kernel/Private/Minifilter/MinifilterTypes.h"
 #include "Kernel/Private/Minifilter/Operation/CreateOperation.h"
 #include "Kernel/Private/Minifilter/Operation/ReadOperation.h"
+#include "Kernel/Private/Minifilter/Operation/WriteOperation.h"
 #include "Kernel/Private/Minifilter/Operation/CleanupOperation.h"
 #include "Kernel/Private/Minifilter/Operation/CloseOperation.h"
 #include "Kernel/Private/DriverContext.h"
@@ -52,12 +53,6 @@ namespace
 	{
 		return FReadOperation::OnPostOperationCallback(
 			GDriverContext->GetMinifilter(), Data, FltObjects, CompletionContext, Flags);
-	}
-
-	FLT_PREOP_CALLBACK_STATUS FLTAPI PreWrite(
-		PFLT_CALLBACK_DATA Data, PCFLT_RELATED_OBJECTS FltObjects, PVOID* CompletionContext)
-	{
-		return PrePassThrough(Data, FltObjects, CompletionContext);
 	}
 
 	FLT_PREOP_CALLBACK_STATUS FLTAPI PreQueryInformation(
@@ -196,7 +191,7 @@ namespace
 	{
 		{ IRP_MJ_CREATE				, 0, PreCreate, PostCreate },
 		{ IRP_MJ_READ				, 0, PreRead, PostRead },
-		{ IRP_MJ_WRITE				, 0, PreWrite, nullptr },
+		{ IRP_MJ_WRITE				, 0, FWriteOperation::OnPreOperationCallback, FWriteOperation::OnPostOperationCallback },
 		{ IRP_MJ_QUERY_INFORMATION	, 0, PreQueryInformation, nullptr },
 		{ IRP_MJ_SET_INFORMATION	, 0, PreSetInformation, nullptr },
 		{ IRP_MJ_SET_VOLUME_INFORMATION, 0, PreSetVolumeInformation, PostSetVolumeInformation },

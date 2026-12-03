@@ -141,7 +141,7 @@ FLT_POSTOP_CALLBACK_STATUS FReadOperation::OnPostOperationCallback(FMinifilter& 
 		Descriptor->CompletionStatus.Status = CallbackData->IoStatus.Status;
 		Descriptor->CompletionStatus.Information = CallbackData->IoStatus.Information;
 		Descriptor->bIsCompletionRead = true;
-		Filter.GetOperationContainer().Get<Argus::Minifilter::EOperation::Read>().Push(MoveTemp(*Descriptor));
+		Filter.GetOperationContainer().PushAgentRecord<Argus::Minifilter::EOperation::Read>(MoveTemp(*Descriptor));
 	}
 
 	DestructItem(Descriptor);
@@ -169,7 +169,7 @@ FLT_PREOP_CALLBACK_STATUS FReadOperation::OnPreOperationFilterPassiveCallback(FM
 		// Fast I/O requires a completion status before it can be recorded.
 		if (!Descriptor.bIsFastIo)
 		{
-			Filter.GetOperationContainer().Get<Argus::Minifilter::EOperation::Read>().Push(MoveTemp(Descriptor));
+			Filter.GetOperationContainer().PushAgentRecord<Argus::Minifilter::EOperation::Read>(MoveTemp(Descriptor));
 		}
 		return FLT_PREOP_SUCCESS_NO_CALLBACK;
 	}

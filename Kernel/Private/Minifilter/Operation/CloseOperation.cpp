@@ -29,8 +29,7 @@ namespace
 		Descriptor.RequestorPid = FltGetRequestorProcessId(CallbackData);
 		Descriptor.RequestorTid = RequestorTid;
 
-		auto& Container = Filter.GetOperationContainer().Get<Argus::Minifilter::EOperation::Close>();
-		Container.Push(MoveTemp(Descriptor));
+		Filter.GetOperationContainer().PushAgentRecord<Argus::Minifilter::EOperation::Close>(MoveTemp(Descriptor));
 	}
 }
 

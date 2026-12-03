@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Kernel/Private/Minifilter/Container/OperationContainerBase.h"
+#include "Kernel/Private/Minifilter/Container/OperationContainer.h"
 #include "Kernel/Public/Containers/KrnlSpscCircularQueue.h"
 #include "Kernel/Public/Containers/KrnlString.h"
 #include "Kernel/Public/Misc/KernelTypes.h"
@@ -21,7 +21,7 @@ namespace Argus::Minifilter
 	};
 }
 
-using FCloseOperationContainer = FOperationContainer<
+using FCloseOperationContainer = TConfiguredOperationContainer<
 	Argus::Minifilter::FCloseOperationDescriptor,
 	EPoolType::Paged,
 	EContainerLockType::Wait>;

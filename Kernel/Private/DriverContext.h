@@ -196,6 +196,15 @@ private:
 	
 	/** Ob callback registration handle; non-null until ObUnRegisterCallbacks. */
 	PVOID ObCallbackRegistrationHandle = nullptr;
+
+#if defined(DEBUG)
+	static void NTAPI SampleOperationQueues(void* Context) noexcept;
+
+	KEVENT QueueSamplerStop{};
+	HANDLE QueueSamplerThread = nullptr;
+
+	bool bEventTraceLoggingRegistered = false;
+#endif
 };
 
 /** Active driver context; allocated at startup and cleared after callback teardown. */

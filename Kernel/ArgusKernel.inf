@@ -6,7 +6,7 @@ Signature   = "$WINDOWS NT$"
 Class       = ActivityMonitor
 ClassGuid   = {b86dff51-a31e-4bac-b3cf-e8cfe75c9fc2}
 Provider    = %ProviderName%
-DriverVer   = 11/30/2026,1.4.8.0
+DriverVer   = 12/03/2026,1.4.19.0
 CatalogFile = ArgusKernel.cat
 PnpLockdown = 1
 

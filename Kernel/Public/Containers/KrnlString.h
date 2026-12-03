@@ -418,7 +418,7 @@ public:
 	template <typename CharRangeType, typename TEnableIf<TIsCharRangeNotCArray<CharRangeType>::Value>::Type* = nullptr>
 	FORCEINLINE bool Append(CharRangeType&& Str) noexcept
 	{
-		return AppendCharsImpl<CharRangeType>(Argus::String::GetData(Str), Argus::String::GetNum(Str));;
+		return AppendCharsImpl<CharRangeType>(Argus::String::GetData(Str), Argus::String::GetNum(Str));
 	}
 
 	template <typename CharType, typename TEnableIf<TIsAppendCompatibleWithChar<CharType>::Value>::Type* = nullptr>

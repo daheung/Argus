@@ -1,10 +1,37 @@
 #include "Core/Public/Security/ArgusIdentity.h"
 #include "Kernel/Public/Misc/KernelDefines.h"
+#if defined(DEBUG)
+	#define ARGUS_DEFINE_KERNEL_TRACE_PROVIDER
+	#include "Kernel/Public/Misc/KernelTrace.h"
+#endif
 #include "Kernel/Private/DriverContext.h"
 #include "Kernel/Private/DeviceControl/DeviceControl.h"
 #include "Kernel/Private/Logging.h"
 
 FDriverContext* GDriverContext = nullptr;
+
+#if defined(DEBUG)
+void NTAPI FDriverContext::SampleOperationQueues(void* Context) noexcept
+{
+	auto& Driver = *static_cast<FDriverContext*>(Context);
+	auto& Queues = Driver.GetMinifilter().GetOperationContainer();
+	using Argus::Minifilter::EOperation;
+	LARGE_INTEGER Interval;
+	Interval.QuadPart = -10'000'000; // One second in relative 100 ns units.
+	while (KeWaitForSingleObject(&Driver.QueueSamplerStop, Executive, KernelMode, FALSE, &Interval) == STATUS_TIMEOUT)
+	{
+		if (TraceLoggingProviderEnabled(GArgusKernelTrace, 4, 0x1))
+		{
+			Queues.Get<EOperation::Create>().WriteQueueSnapshot();
+			Queues.Get<EOperation::Cleanup>().WriteQueueSnapshot();
+			Queues.Get<EOperation::Close>().WriteQueueSnapshot();
+			Queues.Get<EOperation::Read>().WriteQueueSnapshot();
+			Queues.Get<EOperation::Write>().WriteQueueSnapshot();
+		}
+	}
+	PsTerminateSystemThread(STATUS_SUCCESS);
+}
+#endif
 
 static void HandleProcessNotifyRoutineFunc(PEPROCESS Process, HANDLE ProcessId, PPS_CREATE_NOTIFY_INFO CreateInfo)
 {
@@ -174,11 +201,43 @@ NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICO
 	this->CmCallbackRegistryCookie = RegistryCookie;
 	this->bRegistryCallbackRegistered = true;
 
+#if defined(DEBUG)
+	TLG_STATUS LoggingStatus = TraceLoggingRegister(GArgusKernelTrace);
+	if (NT_SUCCESS(LoggingStatus))
+	{
+		this->bEventTraceLoggingRegistered = true;
+		KeInitializeEvent(&QueueSamplerStop, NotificationEvent, FALSE);
+		OBJECT_ATTRIBUTES Attributes;
+		InitializeObjectAttributes(&Attributes, nullptr, OBJ_KERNEL_HANDLE, nullptr, nullptr);
+		LoggingStatus = PsCreateSystemThread(&QueueSamplerThread, SYNCHRONIZE, &Attributes, nullptr, nullptr, SampleOperationQueues, this);
+	}
+	if (!NT_SUCCESS(LoggingStatus))
+	{
+		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "queue.sampler_start_failed",
+			"status=0x%08X\n", static_cast<ULONG>(LoggingStatus));
+	}
+#endif
+
 	return STATUS_SUCCESS;
 }
 
 void FDriverContext::ShutdownCallbacks() noexcept
 {
+#if defined(DEBUG)
+	if (QueueSamplerThread != nullptr)
+	{
+		KeSetEvent(&QueueSamplerStop, IO_NO_INCREMENT, FALSE);
+		ZwWaitForSingleObject(QueueSamplerThread, FALSE, nullptr);
+		ZwClose(QueueSamplerThread);
+		QueueSamplerThread = nullptr;
+	}
+	if (this->bEventTraceLoggingRegistered)
+	{
+		TraceLoggingUnregister(GArgusKernelTrace);
+		this->bEventTraceLoggingRegistered = false;
+	}
+#endif
+
 	if (this->bRegistryCallbackRegistered)
 	{
 		CmUnRegisterCallback(this->CmCallbackRegistryCookie);
@@ -302,6 +361,7 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 		return STATUS_INSUFFICIENT_RESOURCES;
 	}
 	ConstructItem(GDriverContext, 'erCk');
+
 	if (!GDriverContext->GetSecurityManager().InitializeStorage())
 	{
 		CleanupDriver();

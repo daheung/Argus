@@ -11,7 +11,7 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
 5. **보호 대상 등록** — Agent가 `maruexe.local.exe`의 생성 알림을 받으면 PID와 생성 시각을 커널에 등록합니다. 커널은 이후 해당 프로세스를 보호 대상으로 취급합니다.
 6. **기록·정리** — Agent가 알림과 큐 유실 건수를 로그에 기록합니다. 커널은 프로세스 종료 시 등록된 참조를 정리하고, Agent는 서비스 중지 시 폴링을 멈추고 장치 핸들을 닫습니다.
 
-현재 Argus의 프로젝트 버전은 **1.4.8**입니다.
+현재 Argus의 프로젝트 버전은 **1.4.19**입니다.
 
 ---
 
@@ -50,7 +50,7 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
    cmake --build --preset release
    ```
 
-   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.4.8-x64.msi`입니다.
+   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.4.19-x64.msi`입니다.
 
 ---
 

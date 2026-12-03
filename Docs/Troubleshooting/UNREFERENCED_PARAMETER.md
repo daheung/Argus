@@ -1,68 +1,140 @@
-# CREATE 콜백에서 `UNREFERENCED_PARAMETER(Filter)` 호출 후 커널 스택 고갈
+# `UNREFERENCED_PARAMETER`로 인한 구조체 바이트 복사와 커널 스택 고갈 위험
 
-## 증상
+커널 함수가 `volatile` 멤버를 포함한 큰 구조체를 참조로 받고 `UNREFERENCED_PARAMETER`로 표시하면, 매크로 확장과 컴파일러에 따라 구조체 전체를 스택으로 옮기는 명령이 생성될 수 있습니다. 그 프레임을 유지한 채 하위 함수를 호출하면 남은 커널 스택이 소진될 수 있습니다.
 
-미니필터의 CREATE 사전 콜백에서 사용하지 않는 `FMinifilter& Filter`를 `UNREFERENCED_PARAMETER(Filter)`로 표시했다. 당시 빌드에서는 이 한 줄 때문에 커널 스택에 `0x3A80`바이트(14,976바이트)짜리 복사본이 생겼다. 스택이 고갈된 시점은 이후의 함수 호출이었다. 따라서 덤프를 볼 때는 중단된 함수와 함께 호출자 쪽 CREATE 콜백의 스택 프레임도 확인한다.
+Argus에서 이 현상을 관측한 곳은 미니필터의 CREATE 사전 콜백입니다. 장애 당시 스레드의 커널 스택은 24 KiB였고, 콜백 프레임 하나가 15 KiB를 차지했습니다. 그중 14,976바이트가 미사용 매개변수 `Filter`에서 옮겨 온 데이터였습니다. 이후 볼륨 이름 버퍼를 할당하는 경로에서 Windows가 더블 폴트로 중단됐습니다.
 
-### 덤프에서 스택 고갈을 판별한 근거
+## 간헐적 장애에서 드라이버 로드 직후 재현까지
 
-중지 코드 `0x7F`의 첫 번째 인수 `8`은 더블 폴트(double fault)를 뜻한다. 이 코드만으로 원인을 특정할 수는 없다. 이번에는 WinDbg의 `!thread`에 표시된 스택 하한과 `KiDoubleFaultAbort` 직전 원래 스레드의 스택 포인터를 비교해 경계 이탈을 확인했다. [Microsoft의 0x7F 분석 지침](https://learn.microsoft.com/windows-hardware/drivers/debugger/bug-check-0x7f--unexpected-kernel-mode-trap)
+초기 버전에서는 문제가 간헐적으로 발생했습니다. 이후 여러 차례 패치를 거쳐 ETW로 커널 컨테이너의 처리 성능을 측정하면서, 관측값을 저장할 배열을 하나 추가했습니다. 이 변경을 계기로 기존 스택 문제가 뚜렷하게 드러났습니다. 해당 버전부터는 드라이버를 로드하자마자 같은 증상이 나타났습니다. 당시 디스어셈블리에서 확인한 14,976바이트는 콜백이 스택으로 복사한 `FMinifilter` 전체의 크기입니다.
 
-| 당시 덤프에서 확인한 값 | 해석 |
-|---|---|
-| `Base ffffb987ca126000`, `Limit ffffb987ca120000` | 해당 스레드의 커널 스택 범위는 24 KiB였다. |
-| `HalpApicRequestInterrupt`의 `Child-SP ffffb987ca11ffd0` | 스택 하한보다 48바이트 아래였다. |
-| CREATE 콜백과 그 호출자의 `Child-SP` 차이 `0x3C00` | 콜백 하나의 프레임이 15 KiB를 차지했다. |
+최초 디버깅에서는 함수 진입 시점에 중단된 덕분에 조사 범위를 **함수 프롤로그(function prologue)**로 바로 좁힐 수 있었습니다. 먼저 프롤로그의 스택 할당 명령을 읽어 콜백이 예약하는 프레임 크기를 확인했습니다. 이어서 어떤 소스 표현식 때문에 컴파일러가 그만큼의 공간을 예약했는지 추적했습니다.
 
-당시 `lsass.exe`의 파일 열기 요청이 Argus의 CREATE 사전 콜백에 들어왔다. 콜백이 큰 프레임을 유지한 상태에서 `CreateDescriptor → CaptureVolumeName → VerifierExAllocatePool2`로 호출이 이어졌고, 커널의 할당 처리 중 스택 하한을 넘었다. `CaptureVolumeName`에서 요청한 풀 버퍼와 콜백이 이미 확보한 스택 공간은 서로 다른 메모리다.
+아래에서 분석하는 덤프에서는 콜백이 `CaptureVolumeName`까지 진행한 뒤 중단됐습니다. 이 경우에는 중단 지점만 봐서는 앞선 단서가 드러나지 않습니다. 호출 스택을 거슬러 올라가야 CREATE 콜백이 진입할 때 이미 15 KiB를 차지했다는 사실을 확인할 수 있습니다.
 
-## 원인
+## 파일을 열 때 같은 스택에 무엇이 남는가
 
-당시 빌드에 적용된 WDK 매크로는 `UNREFERENCED_PARAMETER(Filter)`를 `(Filter)`로 확장했다. `FMinifilter`는 `volatile` 멤버를 포함했고, MSVC는 이 식을 평가하는 코드를 생성하면서 참조 대상 전체를 스택으로 복사했다. 디스어셈블리에서 관찰된 명령은 `rep movsb`였다.
+`lsass.exe` 안에서 자격 증명 저장소를 초기화하던 코드가 파일을 조회했습니다. 이 요청이 Windows 필터 관리자에 도달하자 Argus의 `PreCreate`가 호출됐습니다. 아래는 당시 호출 기록을 시간순으로 읽은 것입니다. 각 줄에서 다음 함수로 진입해도 앞선 함수의 스택 공간은 반환할 때까지 유지됩니다. [CREATE 콜백 구현](../../Kernel/Private/Minifilter/Operation/CreateOperation.cpp)
 
-`FMinifilter`는 복사 생성자와 복사 대입 연산자를 모두 `= delete`로 선언한다. 이 사례에서는 컴파일러가 바이트 복사 명령을 직접 생성했으므로 두 함수 중 어느 쪽도 호출되지 않았다. [FMinifilter 선언](../../Kernel/Private/Minifilter/Minifilter.h)
-
-### 참조 전달과 객체 복사를 구별하는 법
-
-다음은 장애 당시 콜백의 함수 진입부에서 관련 명령만 추린 것이다.
-
-```asm
-mov  [rsp+8], rcx          ; 첫 인자로 받은 Filter의 주소 저장
-; ... rsi, rdi 저장 ...
-mov  eax, 3BE8h
-call __chkstk
-sub  rsp, rax              ; 콜백의 지역 스택 공간 확보
-lea  rdi, [rsp+160h]       ; 복사 목적지: 스택 내부
-mov  rsi, [rsp+3C00h]      ; 복사 원본: 앞에서 저장한 Filter 주소
-mov  ecx, 3A80h            ; 당시 sizeof(FMinifilter)와 일치
-rep  movsb
+```text
+NtOpenFile
+  └─ FLTMGR → Argus의 PreCreate
+       └─ OnPreOperationFilterPassiveCallback          ← 큰 스택 프레임 확보
+            └─ CreateDescriptor
+                 └─ CaptureVolumeName                  ← 볼륨 이름 버퍼를 풀에 요청
+                      └─ VerifierExAllocatePool2       → 커널 메모리 관리자
+                           └─ HalpApicRequestInterrupt → 더블 폴트
 ```
 
-첫 번째 `mov`가 저장한 것은 8바이트 주소다. 객체 전체를 읽는 지점은 이후의 `rep movsb`이며, 이 명령은 `CreateDescriptor` 호출보다 앞에 있다. 따라서 뒤쪽의 지역 변수 `Descriptor`와 `MoveTemp(Descriptor)`로는 이 복사를 설명할 수 없다.
+이 경로에는 서로 수명이 다른 메모리가 등장합니다. `Filter`는 호출자가 넘긴 기존 객체의 참조입니다. 콜백은 별도로 커널 풀에 `Context`를 할당하여 완료 콜백에 전달하고, `CaptureVolumeName`은 볼륨 이름을 받을 임시 풀 버퍼를 요청합니다. 두 풀 할당을 실행하는 함수들도 호출자의 **남은 커널 스택**을 사용합니다. 따라서 할당 도중 중단된 사례에서는 요청한 버퍼의 크기와 할당 함수에 진입하기 전에 이미 사용한 스택의 크기를 각각 확인해야 합니다.
 
-현재 소스에서 `FilterMode` 등에 쓰는 원자 카운터는 내부에 `mutable volatile` 값을 갖는다. 같은 크기의 구조체를 비교한 MSVC 실험에서도 중첩 멤버를 일반 `long`에서 `volatile long`으로 바꾸면 `(Filter);`에서 전체 복사가 생겼다. 현재 Argus 타입으로 최적화 옵션만 바꾼 비교에서는 `/Od`가 `rep movsb`, `/O2`가 `movups` 반복으로 복사를 수행했다. 최적화 빌드를 검사할 때도 원본 주소에서 스택으로 옮기는 데이터 흐름을 확인한다. [원자 카운터 구현](../../Core/Public/Templates/Atomic.h)
+## WinDbg에서 스택 경계를 확인하는 방법
 
-## 수정
+`0x7F`의 첫 번째 인수 `8`은 더블 폴트를 뜻합니다. 스택 소진 여부를 판단하려면 같은 장애 스레드의 스택 하한과 예외 처리기로 넘어가기 직전의 스택 포인터를 대조합니다. 이번 기록에서는 `!thread`의 스택 범위와 호출 기록의 `Child-SP`를 함께 읽을 수 있었습니다. [Microsoft의 0x7F 분석 지침](https://learn.microsoft.com/windows-hardware/drivers/debugger/bug-check-0x7f--unexpected-kernel-mode-trap)
 
-Argus 코드에서 이름 있는 미사용 매개변수는 다음과 같이 표시한다. 콜백 시그니처는 그대로 유지할 수 있다.
+| 확인할 값 | 당시 관측값 | 해석 |
+|---|---|---|
+| 스레드 스택 범위 | `Base ffffb987ca126000`, `Limit ffffb987ca120000` | 차이는 `0x6000`, 즉 24 KiB입니다. |
+| 예외 직전 원래 스택의 위치 | `HalpApicRequestInterrupt`의 `Child-SP ffffb987ca11ffd0` | 하한보다 `0x30`바이트 낮습니다. |
+| Argus 콜백과 호출자의 프레임 간격 | `…ca124fd0 − …ca1213d0 = 0x3C00` | 이 호출 한 단계에서 15 KiB를 사용했습니다. |
+
+`KiDoubleFaultAbort` 위의 버그 체크 함수들은 `ffffbb81…` 대역에 표시됩니다. 원래 스레드 스택과 주소 대역이 이미 바뀐 뒤입니다. 하한 비교에는 전환 직전의 `ffffb987…` 값을 사용합니다. 이렇게 보면 마지막으로 실행된 커널 함수에서 출발해, 스택 대부분을 먼저 확보한 Argus 콜백까지 원인을 좁힐 수 있습니다.
+
+## 소스 한 줄과 14,976바이트 복사의 대응
+
+당시 콜백의 관련 부분을 실행 순서대로 줄이면 다음과 같습니다. 두 번째 인자 이후와 실패 처리 등은 생략했습니다.
+
+```cpp
+// Filter는 FMinifilter&로 전달됩니다.
+UNREFERENCED_PARAMETER(Filter);  // 장애 빌드의 전처리 결과: (Filter);
+
+// 아래 작업은 Filter 복사가 끝난 뒤에 실행됩니다.
+auto Descriptor = CreateDescriptor(CallbackData, FltObjects);
+ConstructItem(Context, MoveTemp(Descriptor));
+```
+
+소스의 참조 기호만으로는 함수 본문이 객체를 얼마나 읽는지 알 수 없습니다. 장애 바이너리의 진입부에서 원본 주소, 목적지 주소, 복사 길이를 차례로 따라가면 어느 객체가 스택에 들어갔는지 확인할 수 있습니다.
+
+```asm
+; 함수 프롤로그 (앞의 다른 인자 저장 명령은 생략)
+mov  [rsp+8], rcx        ; 첫 인자로 받은 Filter 주소 8바이트를 보관
+push rsi
+push rdi
+mov  eax, 3BE8h
+call __chkstk            ; 예약할 스택 페이지를 검사
+sub  rsp, rax            ; 0x3BE8바이트 예약. 여기까지가 프롤로그
+
+; 함수 본문: UNREFERENCED_PARAMETER(Filter)에서 생성된 바이트 복사
+lea  rax, [rsp+160h]     ; 복사 준비 시작: 스택 안의 목적지 주소 계산
+mov  rdi, rax            ; 목적지를 RDI에 설정
+mov  rsi, [rsp+3C00h]    ; 원본: 위에서 보관한 Filter 주소
+mov  ecx, 3A80h          ; 당시 sizeof(FMinifilter)와 동일
+rep  movsb               ; 원본에서 목적지로 14,976바이트 복사
+```
+
+`0x3A80`은 복사한 객체 크기이고, `0x3BE8`은 함수 진입부에서 예약한 공간입니다. 여기에 저장한 레지스터 두 개와 반환 주소까지 더하면 덤프에서 측정한 프레임 간격과 정확히 맞습니다. **`0x3BE8 + 0x10 + 0x8 = 0x3C00`**. 이 복사는 첫 풀 할당 전이므로 이후의 `MoveTemp(Descriptor)`와도 실행 지점이 구분됩니다.
+
+### `(Filter);`에서 생성된 바이트 복사 명령 `rep movsb`
+
+이 절에서 ‘복사’는 장애 바이너리의 x64 명령 `rep movsb`가 수행한 **바이트 전송**을 뜻합니다. CPU는 `RSI`가 가리키는 원본에서 `RDI`가 가리키는 스택 공간으로 `RCX`에 지정된 14,976바이트를 옮겼습니다.
+
+C++에서 `= delete`가 적용되는 시점은 소스 표현식에 사용할 함수를 선택할 때입니다. 아래 첫 두 줄은 각각 삭제된 함수를 선택해 컴파일 오류가 납니다. 장애 당시의 매크로는 마지막 줄에 해당합니다. [FMinifilter 선언](../../Kernel/Private/Minifilter/Minifilter.h)
+
+```cpp
+// Filter와 Other는 이미 존재하는 서로 다른 FMinifilter 객체입니다.
+FMinifilter Copy(Filter);  // 새 객체 초기화 → 삭제된 복사 생성자 선택 → 컴파일 오류
+Other = Filter;            // 기존 객체에 대입 → 삭제된 복사 대입 연산자 선택 → 컴파일 오류
+FMinifilter& Ref = Filter; // 기존 객체에 참조를 바인딩
+(Ref);                     // 참조가 가리키는 객체를 지칭하고 표현식의 결과를 버림
+```
+
+마지막 줄에는 새 객체를 초기화하는 선언도, 대입의 목적지도 없습니다. 따라서 복사 생성자나 복사 대입 연산자를 선택하는 단계가 없고, 두 함수의 삭제 여부를 이유로 컴파일 오류가 발생할 자리도 없습니다. 여기서 **결과를 버리는 것**과 **피연산자를 아예 평가하지 않는 것**은 구분해야 합니다. 전자는 이 장애 빌드의 `(Ref);`이고, 후자는 수정한 매크로의 `sizeof`입니다.
+
+`FilterMode` 등에 쓰이는 원자 카운터 안에는 `mutable volatile` 멤버가 있습니다. 이 조건을 분리하기 위해 같은 크기의 구조체를 참조로 받아 `(x);` 한 줄만 실행하는 함수들을 MSVC로 비교했습니다. 중첩 멤버가 일반 `long`이면 복사가 없었고, 같은 멤버를 `volatile long`으로 바꾸면 스택으로 전체 복사가 생겼습니다. 멤버를 그대로 두고 본문에서 `x`를 평가하지 않으면 복사가 사라졌습니다. 이는 조사한 MSVC에서 관찰한 코드 생성 동작입니다. [원자 카운터 구현](../../Core/Public/Templates/Atomic.h)
+
+현재 로컬 타입으로 최적화 옵션만 바꾼 비교에서도 `/Od`는 `rep movsb`, `/O2`는 `movups` 반복으로 객체를 복사했습니다. 최적화 빌드에서는 명령 이름 하나를 검색하기보다 **참조 주소에서 읽은 값이 스택 주소에 기록되는지** 확인합니다.
+
+### 다른 함수에서 같은 패턴을 찾는 기준
+
+CREATE는 이 문제가 관측된 진입점입니다. **콜백 종류와 관계없이** 큰 객체를 참조로 받고 그 객체를 `UNREFERENCED_PARAMETER`에 넘기는 함수는 같은 관점에서 검토할 수 있습니다. 특히 참조 대상 자체의 멤버뿐 아니라, 값으로 내장된 구조체의 멤버까지 살펴봅니다. 포인터 멤버가 가리키는 외부 객체는 내장된 구조체와 다릅니다. 원본 객체의 바이트 범위를 복사해도 그 포인터를 따라 외부 객체까지 복사하지는 않습니다.
+
+1. **전처리 결과**에서 미사용 표기가 실제로 `(Param);`처럼 참조 대상을 식으로 평가하는지 확인합니다. 같은 이름이라도 적용된 헤더와 빌드 설정에 따라 확장이 달라질 수 있습니다.
+2. **타입과 생성 코드**를 대조합니다. 직접 또는 중첩된 `volatile` 멤버가 있는 타입은 이번 MSVC 실험에서 전체 읽기가 발생한 조건입니다. 각 대상 빌드에서 원본 주소, 스택 목적지, 복사 길이를 확인해야 실제 발생 여부를 판정할 수 있습니다.
+3. **스택 여유와 호출 깊이**를 확인합니다. 객체 크기는 복사가 생기는 조건과 별개로, 발생했을 때의 비용을 결정합니다. 같은 복사라도 프레임이 살아 있는 동안 하위 호출이 남은 스택을 넘을 때 스택 소진으로 이어집니다.
+
+## 미사용 매개변수의 값을 읽지 않도록 수정
 
 ```diff
 - UNREFERENCED_PARAMETER(Filter);
 + CORE_UNREFERENCED_PARAMETER(Filter);
 ```
 
-프로젝트 전용 이름을 사용하면 WDK 헤더의 포함 순서에 관계없이 아래 정의가 적용된다. `sizeof`의 피연산자는 평가되지 않으므로 `Filter`의 값을 읽거나 복사하지 않는다. `__builtin_addressof`는 오버로드된 `operator&`를 거치지 않고 포인터를 얻는다. 크기를 구하는 대상이 포인터이므로 전방 선언된 타입의 참조에도 사용할 수 있다. [매크로 정의 및 당시 분석 기록](../../Core/Public/Misc/Defines.h)
+Argus 매크로는 아래처럼 정의합니다. `CORE_` 이름을 사용하면 WDK 헤더가 자체 `UNREFERENCED_PARAMETER`를 정의하는 순서와 관계없이 호출 지점에 같은 규칙이 적용됩니다. [매크로 정의와 Q&A](../../Core/Public/Misc/Defines.h)
 
 ```cpp
 #define CORE_UNREFERENCED_PARAMETER(Param) ((void)sizeof(__builtin_addressof(Param)))
 ```
 
-## 확인 방법
+여기서 `sizeof`의 피연산자는 실행되지 않습니다. 컴파일러가 알아야 하는 것은 `__builtin_addressof(Param)`의 **결과 타입 크기**뿐입니다. 결과는 포인터이므로 참조 대상이 전방 선언만 된 타입이어도 크기를 알 수 있습니다. `__builtin_addressof`를 쓰면 타입에 사용자 정의 또는 삭제된 `operator&`가 있어도 그 연산자를 선택하지 않습니다. 미사용 표시를 위해 객체를 읽을 이유가 소스에서 사라집니다.
 
-1. 문제가 발생한 드라이버와 일치하는 바이너리와 PDB를 사용한다. WinDbg에서 `!thread`로 스택 경계를 보고, `uf ArgusKernel!FCreateOperation::OnPreOperationFilterPassiveCallback`과 `?? sizeof(FMinifilter)`로 프레임 안의 복사 크기를 대조한다. 전처리 출력을 볼 때는 장애 빌드와 같은 헤더 및 설정을 사용한다. 수정 전에는 Argus에도 같은 이름의 조건부 매크로가 있었다.
-2. 수정 전후의 `FCreateOperation::OnPreOperationFilterPassiveCallback`을 소스와 디스어셈블리로 대조한다. 수정 후에는 매개변수 표시 줄에서 `Filter`를 원본으로, 커널 스택을 대상으로 하는 객체 전체 복사가 사라져야 한다. `0x3A80`은 당시 빌드에서 관찰한 크기다. [CREATE 콜백 구현](../../Kernel/Private/Minifilter/Operation/CreateOperation.cpp)
-3. 수정한 드라이버를 테스트 환경에 로드하고 미니필터가 연결된 볼륨에서 파일을 연다. 같은 CREATE 사전 콜백을 거치는지, 후속 호출이 스택 고갈 없이 완료되는지 확인한다.
+## 수정 효과를 확인하는 순서
 
-### 수정 후 확인한 범위
+장애 덤프와 일치하는 드라이버 및 PDB로 다음 명령을 실행합니다. 다른 빌드의 PDB에서 얻은 타입 크기를 장애 당시의 복사 길이와 비교하면 결론이 달라질 수 있습니다.
 
-로컬 x64 Debug에서 ArgusCore와 ArgusKernel을 빌드하고 콜백의 디스어셈블리를 비교했다. 이 빌드의 `FMinifilter`는 `0x228`바이트였다. 매크로 교체 후 함수 진입부의 `sub rsp` 예약량이 `0x398`에서 `0x168`바이트로 줄었고, 풀 할당 전에 수행하던 객체 전체 복사가 사라졌다. 이 수치는 같은 로컬 구성의 수정 전후 값이다. 장애 당시 타입 크기는 `0x3A80`바이트였다. 수정 후 실제 드라이버를 로드해 파일 열기까지 확인한 결과는 아직 기록되지 않았다.
+```text
+!thread
+uf ArgusKernel!FCreateOperation::OnPreOperationFilterPassiveCallback
+?? sizeof(FMinifilter)
+```
+
+| 조사한 빌드 | 객체 크기 | 콜백의 스택 예약량(sub rsp) | 첫 풀 할당 전 Filter 복사 |
+|---|---:|---:|---|
+| 장애 당시 | 0x3A80 | 0x3BE8 | 0x3A80바이트 |
+| 로컬 x64 Debug, 수정 전 | 0x228 | 0x398 | 0x228바이트 |
+| 같은 로컬 구성, 수정 후 | 0x228 | 0x168 | 없음 |
+
+**수정 효과는 마지막 두 행에서 비교합니다.** 객체 레이아웃이 같은 로컬 빌드에서 예약량은 920바이트에서 360바이트로 줄었고, 첫 풀 할당 전에 있던 객체 전체 복사가 사라졌습니다. `ArgusCore`와 `ArgusKernel`의 x64 Debug 빌드도 성공했습니다.
+
+실행 검증 시에는 수정한 드라이버와 심볼을 맞추고, 테스트 볼륨에 미니필터를 연결한 뒤 Passive 모드에서 파일을 엽니다. `OnPreOperationFilterPassiveCallback`을 실제로 거쳐 파일 열기가 완료되는지 확인해야 합니다. 이 사례에 기록된 수정 후 검증은 빌드와 디스어셈블리 대조까지입니다.
+
+같은 CREATE 경로에서 **파일 열기는 완료되지만 감사 레코드가 유실되는 증상**은 큐의 삽입 시점과 Agent의 소비 시점을 함께 추적합니다. 해당 증상의 ETW 판독 절차는 [미니필터 큐 적체 분석](MINIFILTER_QUEUE_BACKLOG.md)에 정리돼 있습니다.

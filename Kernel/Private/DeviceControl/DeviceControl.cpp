@@ -917,14 +917,16 @@ NTSTATUS DeviceControlRegisterIsolationProcess(FDriverContext* Context, PDEVICE_
 	return STATUS_SUCCESS;
 }
 
-static uint64 CapturedFltStringBytes(const FString<>& Text, Argus::Minifilter::EOperationStringStatus Status) noexcept
+#pragma region MinifilterPrivate
+
+static uint64 CapturedFltStringBytes(const FString<>& Text, Argus::DeviceControl::EStringStatus Status) noexcept
 {
-	return Status == Argus::Minifilter::EOperationStringStatus::Captured
+	return Status == Argus::DeviceControl::EStringStatus::Captured
 		? static_cast<uint64>(Text.Len()) * sizeof(FString<>::ElementType) : 0;
 }
 
 static Argus::DeviceControl::EStringStatus WriteFltString(uint8* OutputBuffer, uint64 Offset, const FString<>& Text,
-	Argus::Minifilter::EOperationStringStatus Status, Argus::DeviceControl::FStringDescriptor& Wire) noexcept
+	Argus::DeviceControl::EStringStatus Status, Argus::DeviceControl::FStringDescriptor& Wire) noexcept
 {
 	Wire.Offset = Offset;
 	Wire.Bytes = CapturedFltStringBytes(Text, Status);
@@ -932,30 +934,72 @@ static Argus::DeviceControl::EStringStatus WriteFltString(uint8* OutputBuffer, u
 	{
 		RtlCopyMemory(OutputBuffer + Offset, Text.GetCharArray().GetData(), Wire.Bytes);
 	}
-	switch (Status)
+
+	return Status;
+}
+
+namespace
+{
+	template <typename FDescriptor>
+	struct TOperationRecordType;
+
+	template <> struct TOperationRecordType<Argus::Minifilter::FCreateOperationDescriptor > { using Type = Argus::DeviceControl::FFltIrpCreateOperationRecord; };
+	template <> struct TOperationRecordType<Argus::Minifilter::FReadOperationDescriptor   > { using Type = Argus::DeviceControl::FFltIrpReadOperationRecord; };
+	template <> struct TOperationRecordType<Argus::Minifilter::FWriteOperationDescriptor  > { using Type = Argus::DeviceControl::FFltIrpWriteOperationRecord; };
+	template <> struct TOperationRecordType<Argus::Minifilter::FCleanupOperationDescriptor> { using Type = Argus::DeviceControl::FFltIrpCleanupOperationRecord; };
+	template <> struct TOperationRecordType<Argus::Minifilter::FCloseOperationDescriptor  > { using Type = Argus::DeviceControl::FFltIrpCloseOperationRecord; };
+}
+
+template <typename FDescriptor>
+static uint64 GetRecordBytes(const FDescriptor& Descriptor) noexcept
+{
+	using FRecord = typename TOperationRecordType<FDescriptor>::Type;
+
+	if constexpr (TIsSame<FDescriptor, Argus::Minifilter::FCreateOperationDescriptor>::Value)
 	{
-	case Argus::Minifilter::EOperationStringStatus::Captured:
-		return Argus::DeviceControl::EStringStatus::Captured;
-	case Argus::Minifilter::EOperationStringStatus::Unavailable:
-		return Argus::DeviceControl::EStringStatus::Unavailable;
-	case Argus::Minifilter::EOperationStringStatus::AllocationFailed:
-		return Argus::DeviceControl::EStringStatus::AllocationFailed;
-	default:
-		return Argus::DeviceControl::EStringStatus::NotApplicable;
+		const uint64 RawBytes = sizeof(FRecord)
+			+ CapturedFltStringBytes(Descriptor.VolumeName, Descriptor.VolumeNameStatus)
+			+ CapturedFltStringBytes(Descriptor.FilePathName, Descriptor.FilePathNameStatus)
+			+ CapturedFltStringBytes(Descriptor.CompletionVolumeName, Descriptor.CompletionVolumeNameStatus)
+			+ CapturedFltStringBytes(Descriptor.CompletionFilePathName, Descriptor.CompletionFilePathNameStatus);
+		return AlignUp(RawBytes, FRecord::RecordAlignment);
+	}
+	else
+	{
+		return sizeof(FRecord);
 	}
 }
 
 template <typename ContainerType>
-void CalCulateNextNumAndBytes(const ContainerType& Container, uint32 ProcessId, uint32 Max, uint32& NextNum, uint64& NextBytes) noexcept;
-
-template <>
-void CalCulateNextNumAndBytes<FCreateOperationContainer>(const FCreateOperationContainer& Container, uint32 ProcessId, uint32 Max, uint32& NextNum, uint64& NextBytes) noexcept
+void CalCulateNextNumAndBytes(const ContainerType& Container, uint32 ProcessId, uint32 Max, uint32& NextNum, uint64& NextBytes) noexcept
 {
+	using DescriptorType = typename ContainerType::DescriptorType;
+	using RecordType	 = typename TOperationRecordType<DescriptorType>::Type;
+
+	if (NextNum >= Max)
+	{
+		return;
+	}
+
+	// Non-CREATE records have a fixed serialized size, so an unfiltered query can use the queue count directly.
+	if constexpr (TNot<TIsSame<DescriptorType, Argus::Minifilter::FCreateOperationDescriptor>>::Value)
+	{
+		if (ProcessId == 0)
+		{
+			// All pending records qualify and have the same serialized size.
+			const uint32 Count = CoreMin(Container.Num(), Max - NextNum);
+			NextNum   += Count;
+			NextBytes += static_cast<uint64>(Count) * sizeof(RecordType);
+			return;
+		}
+	}
+
 	uint32 NewNextNum   = NextNum;
 	uint64 NewNextBytes = NextBytes;
 
-	typedef typename FCreateOperationContainer::DescriptorType DescriptorType;
-	Container.ForEach([ProcessId, Max, &NewNextNum, &NewNextBytes](const DescriptorType& Descriptor, uint32) -> bool {
+	// Count pending records that match the process filter and sum their serialized sizes until the total count reaches Max.
+	Container.ForEach([ProcessId, Max, &NewNextNum, &NewNextBytes](const DescriptorType& Descriptor, uint32) -> bool 
+	{
 		if (ProcessId != 0 && Descriptor.RequestorPid != ProcessId)
 		{
 			/* Don't capture, keep iteration. */
@@ -967,15 +1011,9 @@ void CalCulateNextNumAndBytes<FCreateOperationContainer>(const FCreateOperationC
 			return false;
 		}
 
-		constexpr uint64 RecordHeaderBytes = static_cast<uint64>(sizeof(Argus::DeviceControl::FFltIrpCreateOperationRecord));
-		const uint64 VolumeNameBytes			 = CapturedFltStringBytes(Descriptor.VolumeName			   , Descriptor.VolumeNameStatus);
-		const uint64 FilePathNameBytes			 = CapturedFltStringBytes(Descriptor.FilePathName		   , Descriptor.FilePathNameStatus);
-		const uint64 CompletionVolumeNameBytes	 = CapturedFltStringBytes(Descriptor.CompletionVolumeName  , Descriptor.CompletionVolumeNameStatus);
-		const uint64 CompletionFilePathNameBytes = CapturedFltStringBytes(Descriptor.CompletionFilePathName, Descriptor.CompletionFilePathNameStatus);
-		const uint64 RawRecordBytes = RecordHeaderBytes + VolumeNameBytes + FilePathNameBytes + CompletionVolumeNameBytes + CompletionFilePathNameBytes;
-		const uint64 RecordBytes	= static_cast<uint64>(AlignUp(RawRecordBytes, Argus::DeviceControl::FFltIrpCreateOperationRecord::RecordAlignment));
+		const uint64 RecordBytes = GetRecordBytes<DescriptorType>(Descriptor);
 
-		NewNextNum += 1;
+		NewNextNum	 += 1;
 		NewNextBytes += RecordBytes;
 
 		/* Keep iteration. */
@@ -986,166 +1024,181 @@ void CalCulateNextNumAndBytes<FCreateOperationContainer>(const FCreateOperationC
 	NextBytes = NewNextBytes;
 }
 
-// Returns the serialized byte count, or zero when no matching record fits.
-template <Argus::Minifilter::EOperation Operation>
-static uint64 TryWriteOperationRecord(FMinifilterContainer& MinifilterContainer, const Argus::DeviceControl::FFltIrpOperationRP& Request, uint8* OutputBuffer, uint32 OutputBufferLength, uint64 NumWriteOffset);
-
-template <>
-uint64 TryWriteOperationRecord<Argus::Minifilter::EOperation::Create>(FMinifilterContainer& MinifilterContainer, const Argus::DeviceControl::FFltIrpOperationRP& Request, uint8* OutputBuffer, uint32 OutputBufferLength, uint64 NumWriteOffset)
+void WriteBufferAndSerializeFrom(uint8* Buffer, size_t BufferOffset, const Argus::Minifilter::FCreateOperationDescriptor& Descriptor, size_t& OutWriteBytes) noexcept
 {
-	const uint32 ProcessId = Request.ProcessId;
-	auto& CreateContainer  = MinifilterContainer.Get<Argus::Minifilter::EOperation::Create >();
-	auto& CleanupContainer = MinifilterContainer.Get<Argus::Minifilter::EOperation::Cleanup>();
-	auto& CloseContainer   = MinifilterContainer.Get<Argus::Minifilter::EOperation::Close  >();
+	const uint64 VolumeNameBytes			 = CapturedFltStringBytes(Descriptor.VolumeName			   , Descriptor.VolumeNameStatus);
+	const uint64 FilePathNameBytes			 = CapturedFltStringBytes(Descriptor.FilePathName		   , Descriptor.FilePathNameStatus);
+	const uint64 CompletionVolumeNameBytes	 = CapturedFltStringBytes(Descriptor.CompletionVolumeName  , Descriptor.CompletionVolumeNameStatus);
+	const uint64 CompletionFilePathNameBytes = CapturedFltStringBytes(Descriptor.CompletionFilePathName, Descriptor.CompletionFilePathNameStatus);
 
-	constexpr uint64 RecordHeaderBytes = static_cast<uint64>(sizeof(Argus::DeviceControl::FFltIrpCreateOperationRecord));
-
-	Argus::Minifilter::FCreateOperationDescriptor CreateOpDescriptor{};
-	const bool bPopSucceed = CreateContainer.TryPopByPredicate([ProcessId, OutputBufferLength, NumWriteOffset](const decltype(CreateOpDescriptor)& Descriptor) -> bool {
-		const uint64 VolumeNameBytes			 = CapturedFltStringBytes(Descriptor.VolumeName			   , Descriptor.VolumeNameStatus);
-		const uint64 FilePathNameBytes			 = CapturedFltStringBytes(Descriptor.FilePathName		   , Descriptor.FilePathNameStatus);
-		const uint64 CompletionVolumeNameBytes	 = CapturedFltStringBytes(Descriptor.CompletionVolumeName  , Descriptor.CompletionVolumeNameStatus);
-		const uint64 CompletionFilePathNameBytes = CapturedFltStringBytes(Descriptor.CompletionFilePathName, Descriptor.CompletionFilePathNameStatus);
-		const uint64 RawRecordBytes = RecordHeaderBytes + VolumeNameBytes + FilePathNameBytes + CompletionVolumeNameBytes + CompletionFilePathNameBytes;
-		const uint64 RecordBytes	= static_cast<uint64>(AlignUp(RawRecordBytes, Argus::DeviceControl::FFltIrpCreateOperationRecord::RecordAlignment));
-
-		const bool bIsSlackEnough = NumWriteOffset <= OutputBufferLength && RecordBytes <= static_cast<uint64>(OutputBufferLength) - NumWriteOffset;
-		const bool bIsRequestorProcess = Descriptor.RequestorPid == ProcessId;
-		const bool bIsTargetProcess = ProcessId == 0 || bIsRequestorProcess;
-		return bIsTargetProcess && bIsSlackEnough;
-	}, CreateOpDescriptor);
-
-	if (!bPopSucceed)
-	{
-		return 0;
-	}
-
-	Argus::DeviceControl::FFltIrpCreateOperationRecord Record{};
-	const uint64 VolumeNameBytes			 = CapturedFltStringBytes(CreateOpDescriptor.VolumeName, CreateOpDescriptor.VolumeNameStatus);
-	const uint64 FilePathNameBytes			 = CapturedFltStringBytes(CreateOpDescriptor.FilePathName, CreateOpDescriptor.FilePathNameStatus);
-	const uint64 CompletionVolumeNameBytes	 = CapturedFltStringBytes(CreateOpDescriptor.CompletionVolumeName, CreateOpDescriptor.CompletionVolumeNameStatus);
-	const uint64 CompletionFilePathNameBytes = CapturedFltStringBytes(CreateOpDescriptor.CompletionFilePathName, CreateOpDescriptor.CompletionFilePathNameStatus);
-
-	const uint64 RawRecordBytes = RecordHeaderBytes + VolumeNameBytes + FilePathNameBytes + CompletionVolumeNameBytes + CompletionFilePathNameBytes;
+	const uint64 RawRecordBytes = sizeof(Argus::DeviceControl::FFltIrpCreateOperationRecord) + VolumeNameBytes + FilePathNameBytes + CompletionVolumeNameBytes + CompletionFilePathNameBytes;
 	const uint64 RecordBytes  = static_cast<uint64>(AlignUp(RawRecordBytes, Argus::DeviceControl::FFltIrpCreateOperationRecord::RecordAlignment));
 	const uint64 PaddingBytes = static_cast<uint64>(RecordBytes - RawRecordBytes);
 
-	const uint64 VolumeNameOffset	= static_cast<uint64>(NumWriteOffset + RecordHeaderBytes);
-	const uint64 FilePathNameOffset = static_cast<uint64>(NumWriteOffset + RecordHeaderBytes + VolumeNameBytes);
+	const uint64 VolumeNameOffset	= static_cast<uint64>(BufferOffset + sizeof(Argus::DeviceControl::FFltIrpCreateOperationRecord));
+	const uint64 FilePathNameOffset = static_cast<uint64>(BufferOffset + sizeof(Argus::DeviceControl::FFltIrpCreateOperationRecord) + VolumeNameBytes);
 	const uint64 CompletionVolumeNameOffset = FilePathNameOffset + FilePathNameBytes;
 	const uint64 CompletionFilePathNameOffset = CompletionVolumeNameOffset + CompletionVolumeNameBytes;
 
+	Argus::DeviceControl::FFltIrpCreateOperationRecord Record;
+	RtlZeroMemory(&Record, sizeof(Record));
+	Record.OperationId			   = Descriptor.OperationId;
+	Record.RequestorPid			   = Descriptor.RequestorPid;
+	Record.RequestorTid			   = Descriptor.RequestorTid;
+	Record.ProcessorMode		   = ProcessorModeTo(Descriptor.ProcessorMode);
+	Record.ObservedAt			   = Descriptor.ObservedAt.QuadPart;
 	Record.OperationFlags		   = Argus::Policy::EMinifilterPolicyOperationFlags::Create;
-	Record.RequestorPid			   = CreateOpDescriptor.RequestorPid;
-	Record.RequestorTid			   = CreateOpDescriptor.RequestorTid;
-	Record.ProcessorMode		   = ProcessorModeTo(CreateOpDescriptor.ProcessorMode);
-	Record.ObservedAt			   = CreateOpDescriptor.ObservedAt.QuadPart;
-	Record.FileOperationFlags	   = CreateOpDescriptor.OperationFlags;
-	Record.FileSharedAccess		   = CreateOpDescriptor.SharedAccess;
-	Record.FileAttributes		   = CreateOpDescriptor.Attribute;
-	Record.FileDisposition		   = CreateOpDescriptor.Disposition;
-	Record.FileDesiredAccess	   = CreateOpDescriptor.DesiredAccess;
-	Record.PreOperationDecision	   = PreDecisionTo(CreateOpDescriptor.PreOperationDecision);
-	Record.PostOperationDecision   = PostDecisionTo(CreateOpDescriptor.PostOperationDecision);
-	Record.InternalCallCount	   = CreateOpDescriptor.InternalAttemptedCount;
-	Record.CompletionInformation   = CreateOpDescriptor.CompletionInformation;
-	Record.CompletionStatus		   = static_cast<uint32>(CreateOpDescriptor.CompletionStatus);
-	Record.bIsSynchronous		   = CreateOpDescriptor.bSynchronous;
-	Record.bIsDirectoryRequired    = CreateOpDescriptor.bDirectoryRequired;
-	Record.bIsNonDirectoryRequired = CreateOpDescriptor.bNonDirectoryRequired;
-	Record.bIsNonCached			   = CreateOpDescriptor.bNonCached;
-	Record.bIsSequential		   = CreateOpDescriptor.bSequential;
-	Record.bIsRandomAccess		   = CreateOpDescriptor.bRandomAccess;
-	Record.bIsWriteThrough		   = CreateOpDescriptor.bWriteThrough;
-	Record.bIsDeleteOnClose		   = CreateOpDescriptor.bDeleteOnClose;
-	Record.bIsOpenByFileId		   = CreateOpDescriptor.bOpenByFileId;
-	Record.bIsOpenReparsePoint	   = CreateOpDescriptor.bOpenReparsePoint;
+	Record.FileOperationFlags	   = Descriptor.OperationFlags;
+	Record.FileSharedAccess		   = Descriptor.SharedAccess;
+	Record.FileAttributes		   = Descriptor.Attribute;
+	Record.FileDisposition		   = Descriptor.Disposition;
+	Record.FileDesiredAccess	   = Descriptor.DesiredAccess;
+	Record.PreOperationDecision	   = PreDecisionTo(Descriptor.PreOperationDecision);
+	Record.PostOperationDecision   = PostDecisionTo(Descriptor.PostOperationDecision);
+	Record.InternalCallCount	   = Descriptor.InternalAttemptedCount;
+	Record.CompletionInformation   = Descriptor.CompletionInformation;
+	Record.CompletionStatus		   = static_cast<uint32>(Descriptor.CompletionStatus);
+	Record.bIsSynchronous		   = Descriptor.bSynchronous;
+	Record.bIsDirectoryRequired    = Descriptor.bDirectoryRequired;
+	Record.bIsNonDirectoryRequired = Descriptor.bNonDirectoryRequired;
+	Record.bIsNonCached			   = Descriptor.bNonCached;
+	Record.bIsSequential		   = Descriptor.bSequential;
+	Record.bIsRandomAccess		   = Descriptor.bRandomAccess;
+	Record.bIsWriteThrough		   = Descriptor.bWriteThrough;
+	Record.bIsDeleteOnClose		   = Descriptor.bDeleteOnClose;
+	Record.bIsOpenByFileId		   = Descriptor.bOpenByFileId;
+	Record.bIsOpenReparsePoint	   = Descriptor.bOpenReparsePoint;
 	Record.PaddingBytes			   = PaddingBytes;
 
-	Record.VolumeNameStatus = WriteFltString(OutputBuffer, VolumeNameOffset,
-		CreateOpDescriptor.VolumeName, CreateOpDescriptor.VolumeNameStatus, Record.VolumeName);
-	Record.FilePathNameStatus = WriteFltString(OutputBuffer, FilePathNameOffset,
-		CreateOpDescriptor.FilePathName, CreateOpDescriptor.FilePathNameStatus, Record.FilePathName);
-	Record.CompletionVolumeNameStatus = WriteFltString(OutputBuffer, CompletionVolumeNameOffset,
-		CreateOpDescriptor.CompletionVolumeName, CreateOpDescriptor.CompletionVolumeNameStatus, Record.CompletionVolumeName);
-	Record.CompletionFilePathNameStatus = WriteFltString(OutputBuffer, CompletionFilePathNameOffset,
-		CreateOpDescriptor.CompletionFilePathName, CreateOpDescriptor.CompletionFilePathNameStatus, Record.CompletionFilePathName);
+	Record.VolumeNameStatus				= WriteFltString(Buffer, VolumeNameOffset			 , Descriptor.VolumeName			, Descriptor.VolumeNameStatus			 , Record.VolumeName);
+	Record.FilePathNameStatus			= WriteFltString(Buffer, FilePathNameOffset			 , Descriptor.FilePathName			, Descriptor.FilePathNameStatus			 , Record.FilePathName);
+	Record.CompletionVolumeNameStatus	= WriteFltString(Buffer, CompletionVolumeNameOffset	 , Descriptor.CompletionVolumeName	, Descriptor.CompletionVolumeNameStatus	 , Record.CompletionVolumeName);
+	Record.CompletionFilePathNameStatus = WriteFltString(Buffer, CompletionFilePathNameOffset, Descriptor.CompletionFilePathName, Descriptor.CompletionFilePathNameStatus, Record.CompletionFilePathName);
 
-	Argus::Minifilter::FCleanupOperationDescriptor CleanupOpDescriptor{};
-	bool bCleanupOpPopSucceed = CleanupContainer.TryPopByPredicate([&CreateOpDescriptor](const decltype(CleanupOpDescriptor)& Descriptor) -> bool {
-		return Descriptor.OperationId == CreateOpDescriptor.OperationId;
-	}, CleanupOpDescriptor);
-	if (bCleanupOpPopSucceed)
+	// 
+	if (Record.PaddingBytes != 0)
 	{
-		Record.IrpCleanupCompletionInformation = CleanupOpDescriptor.CompletionInformation;
-		Record.IrpCleanupCompletionStatus      = CleanupOpDescriptor.CompletionStatus;
-		Record.IrpCleanupCompletionAt		   = CleanupOpDescriptor.CompletionObservedAt.QuadPart;
-		Record.bWasIrpCleanedUp = true;
+		RtlZeroMemory(Buffer + BufferOffset + RawRecordBytes, PaddingBytes);
 	}
 
-	Argus::Minifilter::FCloseOperationDescriptor CloseOpDescriptor{};
-	bool bCloseOpPopSucceed = CloseContainer.TryPopByPredicate([&CreateOpDescriptor](const decltype(CloseOpDescriptor)& Descriptor) -> bool {
-		return Descriptor.OperationId == CreateOpDescriptor.OperationId;
-	}, CloseOpDescriptor);
-	if (bCloseOpPopSucceed)
-	{
-		Record.IrpClosedAt = CloseOpDescriptor.ObservedAt.QuadPart;
-		Record.bWasIrpClosed = true;
-	}
-
-	if (PaddingBytes != 0)
-	{
-		RtlZeroMemory(OutputBuffer + NumWriteOffset + RawRecordBytes, PaddingBytes);
-	}
-
-	RtlCopyMemory(&OutputBuffer[NumWriteOffset], &Record, RecordHeaderBytes);
-	return RecordBytes;
+	RtlCopyMemory(Buffer + BufferOffset, &Record, sizeof(Record));
+	OutWriteBytes = RecordBytes;
 }
 
-template <>
-uint64 TryWriteOperationRecord<Argus::Minifilter::EOperation::Read>(FMinifilterContainer& MinifilterContainer, const Argus::DeviceControl::FFltIrpOperationRP& Request, uint8* OutputBuffer, uint32 OutputBufferLength, uint64 NumWriteOffset)
+void WriteBufferAndSerializeFrom(uint8* Buffer, size_t BufferOffset, const Argus::Minifilter::FReadOperationDescriptor& Descriptor, size_t& OutWriteBytes) noexcept
 {
-	using FRecord = Argus::DeviceControl::FFltIrpReadOperationRecord;
-	const uint32 ProcessId = Request.ProcessId;
-	constexpr uint64 RecordBytes = sizeof(FRecord);
-	if (NumWriteOffset > OutputBufferLength || RecordBytes > OutputBufferLength - NumWriteOffset)
-	{
-		return 0;
-	}
-
-	auto& Queue = MinifilterContainer.Get<Argus::Minifilter::EOperation::Read>();
-	Argus::Minifilter::FReadOperationDescriptor Descriptor{};
-	if (!Queue.TryPopByPredicate([ProcessId](const auto& Entry) {
-		return ProcessId == 0 || Entry.RequestorPid == ProcessId;
-	}, Descriptor))
-	{
-		return 0;
-	}
-
-	FRecord Record;
+	Argus::DeviceControl::FFltIrpReadOperationRecord Record;
 	RtlZeroMemory(&Record, sizeof(Record));
-	Record.OperationFlags = Argus::Policy::EMinifilterPolicyOperationFlags::Read;
-	Record.RequestorPid = Descriptor.RequestorPid;
-	Record.RequestorTid = Descriptor.RequestorTid;
-	Record.RequestedBytes = Descriptor.RequestedBytes;
-	Record.OperationId = Descriptor.OperationId;
-	Record.OperationReadId = Descriptor.OperationReadId;
-	Record.ByteOffset = Descriptor.ByteOffset;
-	Record.ObservedAt = Descriptor.ObservedAt.QuadPart;
-	Record.CompletionObservedAt = Descriptor.CompletionObservedAt.QuadPart;
-	Record.CompletionInformation = Descriptor.CompletionStatus.Information;
-	Record.CompletionStatus = static_cast<uint32>(Descriptor.CompletionStatus.Status);
+	Record.OperationId               = Descriptor.OperationId;
+	Record.RequestorPid              = Descriptor.RequestorPid;
+	Record.RequestorTid              = Descriptor.RequestorTid;
+	Record.ProcessorMode             = ProcessorModeTo(Descriptor.ProcessorMode);
+	Record.ObservedAt                = Descriptor.ObservedAt.QuadPart;
+	Record.OperationFlags            = Argus::Policy::EMinifilterPolicyOperationFlags::Read;
+	Record.RequestedBytes            = Descriptor.RequestedBytes;
+	Record.ByteOffset                = Descriptor.ByteOffset;
+	Record.CompletionObservedAt      = Descriptor.CompletionObservedAt.QuadPart;
+	Record.CompletionInformation     = Descriptor.CompletionStatus.Information;
+	Record.CompletionStatus          = static_cast<uint32>(Descriptor.CompletionStatus.Status);
+	Record.bIsFastIo                 = Descriptor.bIsFastIo;
+	Record.bIsPagingIo               = Descriptor.bIsPagingIo;
+	Record.bIsMinifilterGeneratedIo  = Descriptor.bIsMinifilterGeneratedIo;
+	Record.bIsReissued               = Descriptor.bIsReissued;
+	Record.OperationReadId           = Descriptor.OperationReadId;
 	Record.InternalObservedReadCount = Descriptor.InternalObservedReadCount;
-	Record.ProcessorMode = ProcessorModeTo(Descriptor.ProcessorMode);
-	Record.bIsFastIo = Descriptor.bIsFastIo;
-	Record.bIsPagingIo = Descriptor.bIsPagingIo;
-	Record.bIsMinifilterGeneratedIo = Descriptor.bIsMinifilterGeneratedIo;
-	Record.bIsReissued = Descriptor.bIsReissued;
-	Record.bIsCompletionRead = Descriptor.bIsCompletionRead;
-	Record.PaddingBytes = 0;
-	RtlCopyMemory(OutputBuffer + NumWriteOffset, &Record, RecordBytes);
-	return RecordBytes;
+	Record.bIsCompletionRead         = Descriptor.bIsCompletionRead;
+
+	RtlCopyMemory(Buffer + BufferOffset, &Record, sizeof(Record));
+	OutWriteBytes = sizeof(Record);
 }
+
+void WriteBufferAndSerializeFrom(uint8* Buffer, size_t BufferOffset, const Argus::Minifilter::FWriteOperationDescriptor& Descriptor, size_t& OutWriteBytes) noexcept
+{
+	Argus::DeviceControl::FFltIrpWriteOperationRecord Record;
+	RtlZeroMemory(&Record, sizeof(Record));
+	Record.OperationId               = Descriptor.OperationId;
+	Record.RequestorPid              = Descriptor.RequestorPid;
+	Record.RequestorTid              = Descriptor.RequestorTid;
+	Record.ProcessorMode             = ProcessorModeTo(Descriptor.ProcessorMode);
+	Record.ObservedAt                = Descriptor.ObservedAt.QuadPart;
+	Record.OperationFlags            = Argus::Policy::EMinifilterPolicyOperationFlags::Write;
+	Record.RequestedBytes            = Descriptor.RequestedBytes;
+	Record.ByteOffset                = Descriptor.ByteOffset;
+	Record.CompletionObservedAt      = Descriptor.CompletionObservedAt.QuadPart;
+	Record.CompletionInformation     = Descriptor.CompletionStatus.Information;
+	Record.CompletionStatus          = static_cast<uint32>(Descriptor.CompletionStatus.Status);
+	Record.bIsFastIo                 = Descriptor.bIsFastIo;
+	Record.bIsPagingIo               = Descriptor.bIsPagingIo;
+	Record.bIsMinifilterGeneratedIo  = Descriptor.bIsMinifilterGeneratedIo;
+	Record.bIsReissued               = Descriptor.bIsReissued;
+	Record.bIsWriteThrough           = Descriptor.bIsWriteThrough;
+	Record.bIsCompletionWrite        = Descriptor.bIsCompletionWrite;
+
+	RtlCopyMemory(Buffer + BufferOffset, &Record, sizeof(Record));
+	OutWriteBytes = sizeof(Record);
+}
+
+void WriteBufferAndSerializeFrom(uint8* Buffer, size_t BufferOffset, const Argus::Minifilter::FCleanupOperationDescriptor& Descriptor, size_t& OutWriteBytes) noexcept
+{
+	Argus::DeviceControl::FFltIrpCleanupOperationRecord Record;
+	RtlZeroMemory(&Record, sizeof(Record));
+	Record.OperationId               = Descriptor.OperationId;
+	Record.RequestorPid              = Descriptor.RequestorPid;
+	Record.RequestorTid              = Descriptor.RequestorTid;
+	Record.ProcessorMode             = ProcessorModeTo(Descriptor.ProcessorMode);
+	Record.ObservedAt                = Descriptor.ObservedAt.QuadPart;
+	Record.OperationFlags            = Argus::Policy::EMinifilterPolicyOperationFlags::Cleanup;
+	Record.HasCompletion             = Descriptor.bIsCompletionCleanup;
+	Record.CompletionObservedAt      = Descriptor.CompletionObservedAt.QuadPart;
+	Record.CompletionStatus          = static_cast<uint32>(Descriptor.CompletionStatus);
+	Record.CompletionInformation     = Descriptor.CompletionInformation;
+
+	RtlCopyMemory(Buffer + BufferOffset, &Record, sizeof(Record));
+	OutWriteBytes = sizeof(Record);
+}
+
+void WriteBufferAndSerializeFrom(uint8* Buffer, size_t BufferOffset, const Argus::Minifilter::FCloseOperationDescriptor& Descriptor, size_t& OutWriteBytes) noexcept
+{
+	Argus::DeviceControl::FFltIrpCloseOperationRecord Record;
+	RtlZeroMemory(&Record, sizeof(Record));
+	Record.OperationId               = Descriptor.OperationId;
+	Record.RequestorPid              = Descriptor.RequestorPid;
+	Record.RequestorTid              = Descriptor.RequestorTid;
+	Record.ProcessorMode             = ProcessorModeTo(Descriptor.ProcessorMode);
+	Record.ObservedAt                = Descriptor.ObservedAt.QuadPart;
+	Record.OperationFlags            = Argus::Policy::EMinifilterPolicyOperationFlags::Close;
+
+	RtlCopyMemory(Buffer + BufferOffset, &Record, sizeof(Record));
+	OutWriteBytes = sizeof(Record);
+}
+
+template <typename ContainerType>
+bool WriteBufferFromContainer(ContainerType& Container, uint32 TargetProcessId, uint8* Buffer, size_t BufferLength, size_t BufferOffset, size_t& OutWriteBytes) noexcept
+{
+	using DescriptorType = typename ContainerType::DescriptorType;
+	DescriptorType Descriptor{};
+
+	// Only pop records that match the requested process filter and fit within the remaining buffer space.
+	const bool bPopSucceed = Container.TryPopByPredicate([&](const DescriptorType& Descriptor) -> bool
+	{
+		const uint64 RemainingBytes = BufferLength - BufferOffset;
+		const bool bIsSlackEnough	   = GetRecordBytes<DescriptorType>(Descriptor) <= RemainingBytes;
+		const bool bIsRequestorProcess = Descriptor.RequestorPid == TargetProcessId;
+		const bool bIsTargetProcess    = TargetProcessId == 0 || bIsRequestorProcess;
+		return bIsTargetProcess && bIsSlackEnough;
+	}, Descriptor);
+
+	if (!bPopSucceed)
+	{
+		return false;
+	}
+
+	WriteBufferAndSerializeFrom(Buffer, BufferOffset, Descriptor, OutWriteBytes);
+
+	return true;
+}
+
+#pragma endregion
 
 NTSTATUS DeviceControlGetIrpOperation(FDriverContext* Context, PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -1230,70 +1283,66 @@ NTSTATUS DeviceControlGetIrpOperation(FDriverContext* Context, PDEVICE_OBJECT De
 
 	uint32 NumWrite = 0;
 	uint64 NumWriteOffset = HeaderBytes;
-	const bool bRequestCreate = static_cast<bool>(
-		RequestPacket.OperationFlgs & Argus::Policy::EMinifilterPolicyOperationFlags::Create);
-	if (bRequestCreate)
+	using EOp = Argus::Minifilter::EOperation;
+	using EFlags = Argus::Policy::EMinifilterPolicyOperationFlags;
+
+	// Append matching records for the requested operation within the batch's remaining record and byte limits.
+	auto WriteBufferFunc = [&](EFlags Flag, auto& Container) -> void
 	{
-		for (; NumWrite < RequestPacket.CurRecordCount; ++NumWrite)
+		const bool bIsRequestFlag = static_cast<bool>(RequestPacket.OperationFlgs & Flag);
+		if (!bIsRequestFlag)
 		{
-			const uint64 RecordBytes = TryWriteOperationRecord<Argus::Minifilter::EOperation::Create>(
-				MinifilterContainer, RequestPacket, OutputBuffer, OutputBufferLength, NumWriteOffset);
-			if (RecordBytes == 0)
+			return;
+		}
+
+		for (; NumWrite < RequestPacket.CurRecordCount && NumWriteOffset < OutputBufferLength; ++NumWrite)
+		{
+			size_t BufferWritten = 0;
+			const bool bWriteSucceed = WriteBufferFromContainer(Container, RequestPacket.ProcessId, OutputBuffer, OutputBufferLength, NumWriteOffset, BufferWritten);
+			if (!bWriteSucceed)
 			{
 				break;
 			}
-			NumWriteOffset += RecordBytes;
+
+			NumWriteOffset += BufferWritten;
 		}
-	}
+	};
+
+	WriteBufferFunc(EFlags::Create , MinifilterContainer.Get<EOp::Create >());
+	WriteBufferFunc(EFlags::Read   , MinifilterContainer.Get<EOp::Read   >());
+	WriteBufferFunc(EFlags::Write  , MinifilterContainer.Get<EOp::Write  >());
+	WriteBufferFunc(EFlags::Cleanup, MinifilterContainer.Get<EOp::Cleanup>());
+	WriteBufferFunc(EFlags::Close  , MinifilterContainer.Get<EOp::Close	 >());
 
 	uint32 NextNum	 = 0;
 	uint64 NextBytes = 0;
 	uint64 DropCount = 0;
-	const bool bRequestRead = static_cast<bool>(RequestPacket.OperationFlgs & Argus::Policy::EMinifilterPolicyOperationFlags::Read);
-	if (bRequestRead)
+
+	// Count pending records and drops across the requested queues after writing the batch.
+	auto CountPendingFunc = [&](EFlags Flag, const auto& Container) -> void
 	{
-		for (; NumWrite < RequestPacket.CurRecordCount; ++NumWrite)
+		const bool bIsRequestFlag = static_cast<bool>(RequestPacket.OperationFlgs & Flag);
+		if (!bIsRequestFlag)
 		{
-			const uint64 RecordBytes = TryWriteOperationRecord<Argus::Minifilter::EOperation::Read>(
-				MinifilterContainer, RequestPacket, OutputBuffer, OutputBufferLength, NumWriteOffset);
-			if (RecordBytes == 0)
-			{
-				break;
-			}
-			NumWriteOffset += RecordBytes;
+			return;
 		}
-	}
-	if (bRequestCreate)
-	{
-		const auto& Container = MinifilterContainer.Get<Argus::Minifilter::EOperation::Create>();
+
 		CalCulateNextNumAndBytes(Container, RequestPacket.ProcessId, RequestPacket.NextRecordCount, NextNum, NextBytes);
 		DropCount += Container.GetDroppedCount();
-	}
+	};
 
-	if (bRequestRead)
-	{
-		const auto& Container = MinifilterContainer.Get<Argus::Minifilter::EOperation::Read>();
-		Container.ForEach([&](const auto& Descriptor, uint32) {
-			if (NextNum >= RequestPacket.NextRecordCount)
-			{
-				return false;
-			}
-			if (RequestPacket.ProcessId == 0 || Descriptor.RequestorPid == RequestPacket.ProcessId)
-			{
-				++NextNum;
-				NextBytes += sizeof(Argus::DeviceControl::FFltIrpReadOperationRecord);
-			}
-			return true;
-		});
-		DropCount += Container.GetDroppedCount();
-	}
+	CountPendingFunc(EFlags::Create , MinifilterContainer.Get<EOp::Create >());
+	CountPendingFunc(EFlags::Read   , MinifilterContainer.Get<EOp::Read   >());
+	CountPendingFunc(EFlags::Write  , MinifilterContainer.Get<EOp::Write  >());
+	CountPendingFunc(EFlags::Cleanup, MinifilterContainer.Get<EOp::Cleanup>());
+	CountPendingFunc(EFlags::Close  , MinifilterContainer.Get<EOp::Close  >());
 
 	Argus::DeviceControl::FFltIrpOperationHeader Header{};
-	Header.Version = RequestPacket.Version;
-	Header.HeaderBytes = HeaderBytes;
-	Header.TotalCount = NumWrite;
-	Header.TotalBytes = NumWriteOffset;
-	Header.DropCount = DropCount;
+	Header.Version		   = RequestPacket.Version;
+	Header.HeaderBytes	   = HeaderBytes;
+	Header.TotalCount	   = NumWrite;
+	Header.TotalBytes	   = NumWriteOffset;
+	Header.DropCount	   = DropCount;
 	Header.NextRecordCount = NextNum;
 	Header.NextRecordBytes = NextBytes;
 	RtlCopyMemory(OutputBuffer, &Header, sizeof(Argus::DeviceControl::FFltIrpOperationHeader));

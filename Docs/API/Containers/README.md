@@ -29,6 +29,8 @@
 
 ## 관련 문서
 
+[TArray와 TQueue 성능 벤치마크](ContainerBenchmark.md)에서 배열 확장 시 이동량, 큐의 원자 연산 변경 전후 처리 시간, 같은 조건으로 측정하는 방법을 확인할 수 있습니다.
+
 언리얼 엔진에서 대응하는 개념을 살펴볼 때는 Epic의 [배열 컨테이너](https://dev.epicgames.com/documentation/unreal-engine/array-containers-in-unreal-engine?lang=ko), [스트링 처리](https://dev.epicgames.com/documentation/unreal-engine/string-handling-in-unreal-engine?lang=ko), [스마트 포인터](https://dev.epicgames.com/documentation/unreal-engine/smart-pointers-in-unreal-engine?lang=ko) 문서를 참고하세요. Argus에서 사용할 함수 이름과 실패 시 반환값은 각 클래스의 공개 헤더와 사용 예에서 확인할 수 있습니다.
 
 예제의 중괄호, 들여쓰기, 변수 이름은 [Epic의 C++ 코딩 표준](https://dev.epicgames.com/documentation/en-us/unreal-engine/epic-cplusplus-coding-standard-for-unreal-engine)을 따릅니다.

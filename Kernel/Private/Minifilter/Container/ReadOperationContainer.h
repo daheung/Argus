@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Core/Public/Policy/FilePolicyTypes.h"
-#include "Kernel/Private/Minifilter/Container/OperationContainerBase.h"
+#include "Kernel/Private/Minifilter/Container/OperationContainer.h"
 #include "Kernel/Private/Minifilter/MinifilterTypes.h"
 #include "Kernel/Public/Containers/KrnlSpscCircularQueue.h"
 #include "Kernel/Public/Containers/KrnlString.h"
@@ -14,6 +14,7 @@ namespace Argus::Minifilter
 	public:
 		static constexpr const char* OperationName = "read";
 
+	public:
 		/* Stream-handle context ID shared with the matching CREATE, CLEANUP, and CLOSE operations. */
 		uint64 OperationId;
 
@@ -96,7 +97,7 @@ namespace Argus::Minifilter
 	};
 }
 
-using FReadOperationContainer = FOperationContainer<
+using FReadOperationContainer = TConfiguredOperationContainer<
 	Argus::Minifilter::FReadOperationDescriptor,
 	EPoolType::NonPaged,
 	EContainerLockType::Spinlock>;
