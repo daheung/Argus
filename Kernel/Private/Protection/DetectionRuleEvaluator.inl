@@ -1,9 +1,9 @@
 #pragma once
 
-namespace Argus::Policy::FastPath
+namespace Argus::Policy::Detection
 {
     template <EEventType Event, size_t N>
-    EEvaluateResult EvaluateFastPath(const FRule& Rule, const FStringView (&Fields)[N]) noexcept
+    EEvaluateResult EvaluateDetectionRule(const FRule& Rule, const FStringView (&Fields)[N]) noexcept
     {
         constexpr auto& FieldIds = TEventStructure<Event>::Fields;
         static_assert(N == RTL_NUMBER_OF(FieldIds), "Supply one value per event field in structure order.");

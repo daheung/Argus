@@ -68,22 +68,22 @@ private:
 		static void ApplyAgentProcessRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
 		
 		/**
-		 * @brief Removes selected rights from another process's handle to a protected process.
+		 * @brief Removes selected rights from another process's handle to a matching target process.
 		 * @param Context The driver state; unused by this rule.
 		 * @param HandleOwnerProcess The process receiving the handle.
-		 * @param TargetProcess The protected process referenced by the handle.
+		 * @param TargetProcess The matching target process referenced by the handle.
 		 * @param Information The pending operation and modifiable requested access.
 		 */
-		static void ApplyProtectedProcessRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
+		static void ApplyTargetProcessRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
 
 		/**
-		 * @brief Restricts a process handle received by an isolated process when enabled.
-		 * @param Context The driver state containing isolation flags.
-		 * @param HandleOwnerProcess The isolated process receiving the handle.
+		 * @brief Restricts a process handle received by an matching actor process when enabled.
+		 * @param Context The driver state containing actor flags.
+		 * @param HandleOwnerProcess The matching actor process receiving the handle.
 		 * @param TargetProcess The process referenced by the handle.
 		 * @param Information The pending operation and modifiable requested access.
 		 */
-		static void ApplyIsolationProcessRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
+		static void ApplyActorProcessRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
 	};
 
 	class FPreOperationThreadRules
@@ -101,13 +101,13 @@ private:
 		static void ApplyRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PETHREAD TargetThread, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
 
 		/**
-		 * @brief Removes selected rights from handles to a protected process's thread.
+		 * @brief Removes selected rights from handles to a matching target process's thread.
 		 * @param Context The driver state; unused by this rule.
 		 * @param HandleOwnerProcess The process receiving the handle.
 		 * @param TargetProcess The process that owns the target thread.
-		 * @param TargetThread The protected process's thread referenced by the handle.
+		 * @param TargetThread The matching target process's thread referenced by the handle.
 		 * @param Information The pending operation and modifiable requested access.
 		 */
-		static void ApplyProtectedThreadRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, PETHREAD TargetThread, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
+		static void ApplyTargetThreadRule(FDriverContext& Context, PEPROCESS HandleOwnerProcess, PEPROCESS TargetProcess, PETHREAD TargetThread, OB_PRE_OPERATION_INFORMATION& Information) noexcept;
 	};
 };

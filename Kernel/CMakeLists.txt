@@ -18,9 +18,13 @@ file(GLOB_RECURSE ARGUS_KERNEL_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Private/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/Private/*.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Private/*.inl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Internal/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Internal/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Internal/*.inl"
 )
 file(GLOB_RECURSE ARGUS_KERNEL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Private/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Internal/*.cpp"
 )
 
 add_library(ArgusKernel MODULE

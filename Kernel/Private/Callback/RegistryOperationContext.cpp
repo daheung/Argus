@@ -175,16 +175,18 @@ FRegistryOperationContext BuildRegistryOperationContext(FDriverContext& Context,
 		{
 			Roles |= static_cast<uint8>(Argus::Notify::ERegistryRequesterRole::Agent);
 		}
-		if (Context.GetProtectedProcessRegistry().IsProtectedProcess(RequesterProcess))
+		// Report wildcard memberships of the requester. Exact pairs apply only to their specific request.
+		Context.GetSecurityManager().GetProcessRules().ForEach([&](const FSecurityProcessRule& Rule)
 		{
-			Roles |= static_cast<uint8>(Argus::Notify::ERegistryRequesterRole::Protected);
-		}
-		EIsolationFlags IsolationFlags = EIsolationFlags::None;
-		if (Context.GetIsolationProcessRegistry().GetProcessFlags(RequesterProcess, IsolationFlags))
-		{
-			Roles |= static_cast<uint8>(Argus::Notify::ERegistryRequesterRole::Isolated);
-			Operation.IsolationFlags = static_cast<uint32>(IsolationFlags);
-		}
+			if (Rule.Target == RequesterProcess && Rule.ActorType == EActorType::Any)
+				Roles |= static_cast<uint8>(Argus::Notify::ERegistryRequesterRole::Protected);
+			if (Rule.Actor == RequesterProcess && Rule.TargetType == ETargetType::Any)
+			{
+				Roles |= static_cast<uint8>(Argus::Notify::ERegistryRequesterRole::Isolated);
+				Operation.IsolationFlags = static_cast<uint32>(Rule.Flags);
+			}
+			return false;
+		});
 		Operation.RequesterRoles = static_cast<Argus::Notify::ERegistryRequesterRole>(Roles);
 		ObDereferenceObject(RequesterProcess);
 	}

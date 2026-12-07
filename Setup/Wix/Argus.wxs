@@ -23,14 +23,14 @@
           </File>
           <ServiceInstall Id="ArgusAgentService" Name="ArgusAgent" DisplayName="Argus Agent"
                           Description="Argus user-mode agent" Type="ownProcess"
-                          Start="auto" ErrorControl="normal"
+                          Start="demand" ErrorControl="normal"
                           Arguments="--service">
             <ServiceDependency Id="ArgusKernel" />
             <PermissionEx Id="ArgusAgentServiceAcl"
                           Sddl="D:P(A;;0xF01FF;;;SY)(A;;0xF01FF;;;BA)(A;;0x2008D;;;AU)" />
           </ServiceInstall>
           <ServiceControl Id="ArgusAgentControl" Name="ArgusAgent"
-                          Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+                          Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
         <Component Id="SetupComponent" Guid="{A1AEDCA7-79D8-4FF7-AAB2-065B4FBA19F1}">
           <File Id="SetupFile" Source="$(BundleDir)\ArgusSetup.exe" KeyPath="yes">

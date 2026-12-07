@@ -74,9 +74,9 @@ private:
     uint32 Count = 0;
 };
 
-namespace Argus::Policy::FastPath
+namespace Argus::Policy::Detection
 {
-    // Field IDs in the order in which the callback passes its values to Evaluate.
+    // Field IDs in the order in which the callback passes its values to the detection rule evaluator.
     template <EEventType Event>
     struct TEventStructure;
 
@@ -238,9 +238,9 @@ namespace Argus::Policy::FastPath
      * invalid evaluation input or an IRQL above APC_LEVEL.
      */
     template <EEventType Event, size_t N>
-    NODISCARD EEvaluateResult EvaluateFastPath(const FRule& Rule, const FStringView (&Fields)[N]) noexcept;
+    NODISCARD EEvaluateResult EvaluateDetectionRule(const FRule& Rule, const FStringView (&Fields)[N]) noexcept;
 
-    class FInlineRules
+    class FBuiltInDetectionRules
     {
     public:
         // The generated table and its backing arrays live for the driver lifetime.
@@ -248,4 +248,4 @@ namespace Argus::Policy::FastPath
     };
 }
 
-#include "Kernel/Private/Protection/FastPathEvaluator.inl"
+#include "Kernel/Private/Protection/DetectionRuleEvaluator.inl"

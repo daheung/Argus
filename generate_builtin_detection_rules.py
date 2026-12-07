@@ -1,11 +1,11 @@
-"""Generate fixed, single-event Sigma rule tables for the kernel FastPath.
+"""Generate fixed, single-event Sigma rule tables for the kernel detection rule evaluator.
 
 The Agent validator is the eligibility gate. This script preserves the
 validated rule's field comparisons and Boolean condition without running
 the Agent or parsing YAML in the driver.
 
 Usage:
-    python generate_sigma_fastpath.py --agent .build/windows-msvc-x64/Agent/Debug/ArgusAgent.exe
+    python generate_builtin_detection_rules.py --agent .build/windows-msvc-x64/Agent/Debug/ArgusAgent.exe
 """
 
 from __future__ import annotations
@@ -235,7 +235,7 @@ def convert_rule(
     if depth != 1 or consumed != len(predicates):
         raise ValueError("condition does not consume exactly its predicates")
     if len(predicates) > 4096 or len(instructions) > 8192 or max_depth > 65535:
-        raise ValueError("rule exceeds FastPath structure limits")
+        raise ValueError("rule exceeds detection rule structure limits")
     return CompiledRule(
         document, rule["id"], rule["title"], event,
         predicates, instructions, max_depth,

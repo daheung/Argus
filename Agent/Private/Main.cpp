@@ -9,7 +9,8 @@
 #include "Core/Public/DeviceControl/Protocols/RegistryNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/FltGetIrpOperationProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
-#include "Core/Public/DeviceControl/Protocols/RegisterProcessProtocol.h"
+#include "Core/Public/DeviceControl/Protocols/RegisterProcessRuleProtocol.h"
+#include <string_view>
 #include "Core/Public/DeviceControl/Protocols/ThreadNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterRuleProtocol.h"
 #include "Agent/Private/Rules.h"
@@ -62,8 +63,8 @@ namespace
 	constexpr size_t FltInitialBufferBytes = 256u * 1024u;
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
-	constexpr uint32 AgentMinorVersion = 4;
-	constexpr uint32 AgentPatchVersion = 19;
+	constexpr uint32 AgentMinorVersion = 5;
+	constexpr uint32 AgentPatchVersion = 6;
 	constexpr WCHAR ProtectedExecutableName[] = L"maruexe.local.exe";
 	constexpr WCHAR AgentServiceName[] = L"ArgusAgent";
 	std::atomic<HANDLE> GStopEvent{ nullptr };
@@ -139,51 +140,76 @@ namespace
 			ProtectedExecutableName, TargetNameChars, TRUE) == CSTR_EQUAL;
 	}
 
+	using Argus::DeviceControl::FRegisterProcessRule;
+	using Argus::DeviceControl::FProcessSelector;
+	using Argus::DeviceControl::EProcessSelector;
+	using Argus::DeviceControl::ERegisterProcessStatus;
+
+	bool SendProcessRule(HANDLE Device, FRegisterProcessRule Request, ERegisterProcessStatus& Status)
+	{
+		Argus::DeviceControl::FOutRegisterProcess Response{};
+		DWORD Bytes = 0;
+		if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeRegisterProcessRule,
+			&Request, sizeof(Request), &Response, sizeof(Response), &Bytes, nullptr))
+		{
+			Log(stderr, 0, "ERROR", "process.rule_ioctl_failed", "win32=%lu", GetLastError());
+			return false;
+		}
+		if (Bytes != sizeof(Response))
+		{
+			Log(stderr, 0, "ERROR", "process.rule_invalid_reply", "bytes=%lu", Bytes);
+			return false;
+		}
+		Status = Response.Status;
+		return true;
+	}
+
+	bool ParseDecimal(std::wstring_view Text, uint64 Limit, uint64& Value)
+	{
+		Value = 0;
+		for (wchar_t C : Text)
+		{
+			if (C < L'0' || C > L'9') return false;
+			const auto Digit = static_cast<uint64>(C - L'0');
+			if (Value > (Limit - Digit) / 10) return false;
+			Value = Value * 10 + Digit;
+		}
+		return !Text.empty();
+	}
+
+	bool ParseSelector(std::wstring_view Text, FProcessSelector& Out)
+	{
+		if (Text == L"any") { Out = {}; return true; }
+		const auto At = Text.find(L'@');
+		uint64 Pid, Created;
+		if (At == Text.npos || !ParseDecimal(Text.substr(0, At), UINT32_MAX, Pid) ||
+			!ParseDecimal(Text.substr(At + 1), INT64_MAX, Created)) return false;
+		Out = {EProcessSelector::Instance, static_cast<uint32>(Pid), static_cast<int64>(Created)};
+		return Argus::DeviceControl::IsValidSelector(Out);
+	}
+
+	bool ParseProcessRule(wchar_t* Args[], FRegisterProcessRule& Request)
+	{
+		uint64 Flags;
+		if (!ParseSelector(Args[0], Request.Actor) || !ParseSelector(Args[1], Request.Target) ||
+			!ParseDecimal(Args[2], UINT32_MAX, Flags)) return false;
+		Request.Flags = static_cast<Argus::Policy::EProcessPolicyFlags>(Flags);
+		return Argus::DeviceControl::IsValidProcessRule(Request);
+	}
+
 	ERegisterProtectedResult RegisterProtectedProcess(HANDLE Device, uint32 ProcessId, int64 CreatedAt)
 	{
-		Argus::DeviceControl::FInRegisterProcess Request{ CreatedAt, ProcessId };
-		Argus::DeviceControl::FOutRegisterProcess Response{};
-		DWORD BytesReturned = 0;
-		if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeRegisterProcess,
-			&Request, static_cast<DWORD>(sizeof(Request)),
-			&Response, static_cast<DWORD>(sizeof(Response)),
-			&BytesReturned, nullptr))
-		{
-			Log(stderr, 0, "ERROR", "process.register_failed",
-				"role=protected pid=%u reason=ioctl_failed win32=%lu", ProcessId, GetLastError());
-			return ERegisterProtectedResult::Failed;
-		}
-		if (BytesReturned != sizeof(Response))
-		{
-			Log(stderr, 0, "ERROR", "process.register_failed",
-				"role=protected pid=%u reason=invalid_byte_count bytes=%lu", ProcessId, BytesReturned);
-			return ERegisterProtectedResult::Failed;
-		}
-
-		switch (Response.Status)
-		{
-		case Argus::DeviceControl::ERegisterProcessStatus::Success:
-			return ERegisterProtectedResult::Registered;
-		case Argus::DeviceControl::ERegisterProcessStatus::AlreadyRegistered:
-			return ERegisterProtectedResult::AlreadyRegistered;
-		case Argus::DeviceControl::ERegisterProcessStatus::ProcessNotFound:
-			Log(stderr, 0, "ERROR", "process.register_failed",
-				"role=protected pid=%u reason=process_not_found_or_changed", ProcessId);
-			return ERegisterProtectedResult::Failed;
-		case Argus::DeviceControl::ERegisterProcessStatus::AccessDenied:
-			Log(stderr, 0, "ERROR", "process.register_failed",
-				"role=protected pid=%u reason=access_denied", ProcessId);
-			return ERegisterProtectedResult::Failed;
-		case Argus::DeviceControl::ERegisterProcessStatus::AllocationFailed:
-			Log(stderr, 0, "ERROR", "process.register_failed",
-				"role=protected pid=%u reason=allocation_failed", ProcessId);
-			return ERegisterProtectedResult::Failed;
-		default:
-			Log(stderr, 0, "ERROR", "process.register_failed",
-				"role=protected pid=%u reason=unknown_status status=%u",
-				ProcessId, static_cast<unsigned>(Response.Status));
-			return ERegisterProtectedResult::Failed;
-		}
+		using F = Argus::Policy::EProcessPolicyFlags;
+		FRegisterProcessRule Request{};
+		Request.Target = {EProcessSelector::Instance, ProcessId, CreatedAt};
+		Request.Flags = static_cast<F>(static_cast<uint32>(F::TargetReduceProcessHandleRights) |
+			static_cast<uint32>(F::TargetReduceThreadHandleRights));
+		ERegisterProcessStatus Status{};
+		if (!SendProcessRule(Device, Request, Status)) return ERegisterProtectedResult::Failed;
+		if (Status == ERegisterProcessStatus::Success) return ERegisterProtectedResult::Registered;
+		if (Status == ERegisterProcessStatus::AlreadyRegistered) return ERegisterProtectedResult::AlreadyRegistered;
+		Log(stderr, 0, "ERROR", "process.register_failed", "pid=%u status=%u", ProcessId, static_cast<uint32>(Status));
+		return ERegisterProtectedResult::Failed;
 	}
 
 	std::string FormatTime(int64 TimeTicks)
@@ -1299,7 +1325,7 @@ static bool LoadAndRegisterRules(HANDLE Device, const std::wstring& Path, bool E
 	return true;
 }
 
-static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
+static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr, const FRegisterProcessRule* ProcessRule = nullptr)
 {
 	FAgentTraceRegistration TraceRegistration;
 	uint64 FltRequestId = 0;
@@ -1327,6 +1353,23 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 	}
 
 	Log(stdout, 0, "INFO", "process.register", "role=agent pid=%lu", GetCurrentProcessId());
+	if (ProcessRule)
+	{
+		ERegisterProcessStatus Status{};
+		if (!SendProcessRule(Device, *ProcessRule, Status))
+		{
+			CloseHandle(Device);
+			return 1;
+		}
+		Log(stdout, 0, "INFO", "process.rule_registration", "actor_pid=%u target_pid=%u flags=%u status=%u",
+			ProcessRule->Actor.ProcessId, ProcessRule->Target.ProcessId, static_cast<uint32>(ProcessRule->Flags),
+			static_cast<uint32>(Status));
+		if (Status != ERegisterProcessStatus::Success && Status != ERegisterProcessStatus::AlreadyRegistered)
+		{
+			CloseHandle(Device);
+			return 1;
+		}
+	}
 	const std::wstring Path = RulePath == nullptr ? DefaultRulePath() : *RulePath;
 	const bool RulesInstalled = LoadAndRegisterRules(Device, Path, RulePath != nullptr);
 	if (!RulesInstalled && RulePath != nullptr)
@@ -1870,7 +1913,7 @@ static DWORD WINAPI HandleServiceControl(DWORD Control, DWORD, void*, void*)
 	return Control == SERVICE_CONTROL_INTERROGATE ? NO_ERROR : ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-static void WINAPI ServiceMain(DWORD, LPWSTR*)
+static void WINAPI ServiceMain(DWORD Argc, LPWSTR* Argv)
 {
 	GServiceStatusHandle = RegisterServiceCtrlHandlerExW(AgentServiceName, HandleServiceControl, nullptr);
 	if (GServiceStatusHandle == nullptr)
@@ -1895,7 +1938,14 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*)
 	}
 	GStopEvent.store(StopEvent);
 
-	const int Result = RunAgent(StopEvent);
+	FRegisterProcessRule Request{};
+	int Result = 1;
+	if (Argc <= 1)
+		Result = RunAgent(StopEvent);
+	else if (Argc == 5 && std::wcscmp(Argv[1], L"--process-rule") == 0 && ParseProcessRule(Argv + 2, Request))
+		Result = RunAgent(StopEvent, nullptr, &Request);
+	else
+		Log(stderr, 0, "ERROR", "service.invalid_arguments", "expected --process-rule <actor> <target> <flags>");
 	if (Result == 0)
 	{
 		ReportServiceStatus(SERVICE_STOP_PENDING);
@@ -1933,9 +1983,19 @@ int wmain(int Argc, wchar_t* Argv[])
 		SetConsoleOutputCP(CP_UTF8);
 		return RunAgent(nullptr, &Path);
 	}
+	if (Argc == 5 && std::wcscmp(Argv[1], L"--process-rule") == 0)
+	{
+		FRegisterProcessRule Request{};
+		if (!ParseProcessRule(Argv + 2, Request))
+		{
+			std::fprintf(stderr, "Invalid process rule: use any or PID@CreatedAt and a decimal flag mask.\n");
+			return 1;
+		}
+		return RunAgent(nullptr, nullptr, &Request);
+	}
 	if (Argc != 1)
 	{
-		std::fprintf(stderr, "Usage: ArgusAgent.exe [--service | --sigma <path> | --validate-sigma <path>]\n");
+		std::fprintf(stderr, "Usage: ArgusAgent.exe [--service | --sigma <path> | --validate-sigma <path> | --process-rule <actor> <target> <flags>]\n");
 		return 1;
 	}
 	SetConsoleOutputCP(CP_UTF8);

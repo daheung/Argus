@@ -11,9 +11,10 @@
 #include "Kernel/Private/Callback/ProcessCallback.h"
 #include "Kernel/Private/Callback/ObjectCallback.h"
 #include "Kernel/Private/Callback/RegistryCallback.h"
-#include "Kernel/Private/Protection/ProtectedProcessRegistry.h"
-#include "Kernel/Private/Protection/IsolationProcessRegistry.h"
 #include "Kernel/Private/Protection/RegistryRules.h"
+#include "Kernel/Internal/Native/NtPlatform.h"
+#include "Kernel/Internal/WIntlCore.h"
+
 
 class FDriverContext
 {
@@ -85,20 +86,14 @@ public:
 		return this->AgentState;
 	}
 
-public:
-	DEPRECATED("Legacy protected-process registry; migrate roles to FSecurityManager process state.")
-	FORCEINLINE FProtectedProcessRegistry& GetProtectedProcessRegistry() noexcept
+	FORCEINLINE FWIntlDynamic& GetWIntlDynamic() noexcept
 	{
-		return this->ProtectedProcessRegistry;
-	}
-
-	DEPRECATED("Legacy isolation registry; migrate roles and restrictions to FSecurityManager policies.")
-	FORCEINLINE FIsolationProcessRegistry& GetIsolationProcessRegistry() noexcept
-	{
-		return this->IsolationProcessRegistry;
+		return WIntlDynamic;
 	}
 
 public:
+	NTSTATUS InitializeContext(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept;
+
 	NTSTATUS InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept;
 
 	void ShutdownCallbacks() noexcept;
@@ -146,6 +141,8 @@ private:
 	/** Owns built-in rules, security logs and selected process identities. */
 	FSecurityManager SecurityManager;
 
+	FWIntlDynamic WIntlDynamic;
+
 	/** Applies the current process-creation rules from the process callback. */
 	DEPRECATED("Legacy process callback; move policy evaluation to FSecurityManager.")
 	FProcessCallback ProcessCallback;
@@ -160,14 +157,6 @@ private:
 
 	/** Tracks the registered Agent process used for IOCTL authorization. */
 	FAgentState AgentState;
-
-	/** Holds legacy protected-process membership and object references. */
-	DEPRECATED("Legacy protected-process registry; migrate roles to FSecurityManager process state.")
-	FProtectedProcessRegistry ProtectedProcessRegistry;
-
-	/** Holds legacy isolated-process membership and isolation flags. */
-	DEPRECATED("Legacy isolation registry; migrate roles and restrictions to FSecurityManager policies.")
-	FIsolationProcessRegistry IsolationProcessRegistry;
 
 	/** Legacy registry-rule collection; FSecurityManager will own rules. */
 	DEPRECATED("Legacy registry-rule storage; move rule ownership to FSecurityManager.")
@@ -205,6 +194,11 @@ private:
 
 	bool bEventTraceLoggingRegistered = false;
 #endif
+	
+public:
+	SYSTEM_SECUREBOOT_INFORMATION SystemSecureBootInformation;
+
+	SYSTEM_CODEINTEGRITY_INFORMATION SystemCodeIntegrityInfo;
 };
 
 /** Active driver context; allocated at startup and cleared after callback teardown. */

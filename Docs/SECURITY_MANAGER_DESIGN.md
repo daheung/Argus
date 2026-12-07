@@ -6,6 +6,8 @@
 
 ## 1. 목적과 경계
 
+[프로젝트 용어](../README.md#정책과-규칙-용어)에 따라 A는 주체(Actor), B는 대상(Target), 요청 작업은 행위(Operation)로 부른다. 내장·동적 등록은 규칙 공급 방식을 나타낸다. 아래는 목표 설계다. 현재 프로세스 생성 콜백은 내장 탐지 규칙의 첫 일치를 차단 상태로 변환한다.
+
 `FSecurityManager`는 다음 두 질문에 대한 커널 내 공통 진입점이다.
 
 1. **Event 경로:** 콜백에서 관찰한 이벤트가 Sigma 탐지 규칙과 일치하는가?
@@ -244,6 +246,6 @@ bounded 큐 → Agent 전송 serializer에서 wire 헤더 구성·검증 → Age
 ### 현재 코드에서 옮길 순서와 검증
 
 1. `ProcessNotifyInfo`의 `(PID, CreatedAt)` 키를 생성·종료 모두에 넣고, 종료 시 PID만으로 큐의 생성 레코드를 찾는 코드를 교체한다. 현재 `OnProcessExitNotify`는 PID만 비교하고 단독 종료 알림에는 생성 시각을 채우지 않는다.
-2. 현재 `ProtectedProcessRegistry`·`IsolationProcessRegistry`가 보관하는 프로세스 식별 정보는 공통 인스턴스 레지스트리로, 보호·격리 조건과 효과는 별도 접근 정책 저장소로 단계적으로 이관한다. 기존 콜백 동작과 PID 재사용·종료 경합을 검증한다.
+2. `FSecurityManager`가 소유한 `FSecurityProcessRules`는 실제 요청 A → B에서 `A → Any`와 `Any → B` 두 범위를 함께 조회한다. 현재 인스턴스 키는 참조된 프로세스 객체다. 공통 인스턴스 키와 접근 정책 스냅샷을 사용하는 구조로의 이관은 후속 단계다.
 3. 기존 종류별 알림을 새 헤더·종류별 serializer로 변환한다. 기존 프로세스 알림의 `PolicyRole/PolicyStatus`, Ob 알림의 `ReturnStatus/GrantedAccess`를 매핑하고 새 ID·세대·유실 카운터를 추가한다. 새 프로토콜은 별도 버전으로 도입한다.
 4. VM에서 PID 재사용, 생성 실패, 생성 직후 접근, 정책 갱신 중 평가 경합, Agent 미접속/재접속, 큐 포화, 사후 콜백 누락, 중복 전송, 장문 문자열, 규칙 참조 절단을 검증한다. 이전 세대 규칙 카탈로그가 소비 전 해제되지 않는지도 확인한다.

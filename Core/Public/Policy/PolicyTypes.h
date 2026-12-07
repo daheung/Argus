@@ -30,18 +30,15 @@ namespace Argus::Policy
 		AccessReduced,
 	};
 
-	enum class EIsolationPolicyFlags : uint32
+	enum class EProcessPolicyFlags : uint32
 	{
-		None					  = 0u,
-		BlockChildProcessCreation = 1u << 0,
-		ReduceProcessHandleRights = 1u << 1,
-		ReduceThreadHandleRights  = 1u << 2,
-	};
+		None = 0u,
+		
+		ActorBlockChildProcessCreation	= 1u << 0,
+		ActorReduceProcessHandleRights	= 1u << 1,
+		ActorReduceThreadHandleRights	= 1u << 2,
 
-	enum class EProtectionPolicyFlags : uint32
-	{
-		ProtectNone				= 0u, 
-		ProtectProcessHandle	= 1u << 0,
-		ProtectThreadHandle		= 1u << 1,
+		TargetReduceProcessHandleRights	= 1u << 3,
+		TargetReduceThreadHandleRights	= 1u << 4,
 	};
 }

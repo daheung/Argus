@@ -7,7 +7,7 @@
 #include "Core/Public/DeviceControl/Protocols/RegistryNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/ObjectOperationNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
-#include "Core/Public/DeviceControl/Protocols/RegisterProcessProtocol.h"
+#include "Core/Public/DeviceControl/Protocols/RegisterProcessRuleProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterIsolationProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/FltGetIrpOperationProtocol.h"
 #include "Core/Public/Memory/MemoryUtils.h"
@@ -745,6 +745,13 @@ NTSTATUS DeviceControlRegisterAgent(FDriverContext* Context, PDEVICE_OBJECT Devi
 			AgentProcess.MinorVersion,
 			AgentProcess.PatchVersion
 		);
+#if defined(DEBUG)
+		const NTSTATUS snapshotStatus = KeGetCurrentIrql() == PASSIVE_LEVEL
+			? Driver::PrintDebugAgentSnapshot(Process) : STATUS_INVALID_DEVICE_STATE;
+		if (!NT_SUCCESS(snapshotStatus))
+			Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "agent.snapshot_failed",
+				"pid=%lu status=0x%08X\n", HandleToULong(PsGetProcessId(Process)), static_cast<ULONG>(snapshotStatus));
+#endif
 	}
 	return Status;
 }
@@ -803,10 +810,17 @@ NTSTATUS DeviceControlRegisterProcess(FDriverContext* Context, PDEVICE_OBJECT De
 			{
 				RegisterStatus = Argus::DeviceControl::ERegisterProcessStatus::ProcessNotFound;
 			}
+			else if (!NT_SUCCESS(PsAcquireProcessExitSynchronization(Process)))
+			{
+				RegisterStatus = Argus::DeviceControl::ERegisterProcessStatus::ProcessNotFound;
+			}
 			else
 			{
 				bool bIsExistRegistered = false;
-				if (!Context->GetProtectedProcessRegistry().RegisterProcess(Process, &bIsExistRegistered))
+				using EFlags = Argus::Policy::EProcessPolicyFlags;
+				constexpr auto Flags = static_cast<EFlags>(static_cast<uint32>(EFlags::TargetReduceProcessHandleRights) |
+					static_cast<uint32>(EFlags::TargetReduceThreadHandleRights));
+				if (!Context->GetSecurityManager().RegisterProcessRule(nullptr, Process, Flags, bIsExistRegistered))
 				{
 					RegisterStatus = bIsExistRegistered
 						? Argus::DeviceControl::ERegisterProcessStatus::AlreadyRegistered
@@ -820,6 +834,7 @@ NTSTATUS DeviceControlRegisterProcess(FDriverContext* Context, PDEVICE_OBJECT De
 						HandleToULong(PsGetProcessId(Process))
 					);
 				}
+				PsReleaseProcessExitSynchronization(Process);
 			}
 			ObDereferenceObject(Process);
 		}
@@ -886,11 +901,15 @@ NTSTATUS DeviceControlRegisterIsolationProcess(FDriverContext* Context, PDEVICE_
 			{
 				RegisterStatus = Argus::DeviceControl::ERegisterIsolationProcessStatus::ProcessNotFound;
 			}
+			else if (!NT_SUCCESS(PsAcquireProcessExitSynchronization(Process)))
+			{
+				RegisterStatus = Argus::DeviceControl::ERegisterIsolationProcessStatus::ProcessNotFound;
+			}
 			else
 			{
-				EIsolationFlags IsolationFlags{ static_cast<uint32>(Buffer->Flags) };
+				const auto ActorFlags = static_cast<Argus::Policy::EProcessPolicyFlags>(Buffer->Flags);
 				bool bIsExistRegistered = false;
-				if (!Context->GetIsolationProcessRegistry().RegisterProcess(Process, IsolationFlags , &bIsExistRegistered))
+				if (!Context->GetSecurityManager().RegisterProcessRule(Process, nullptr, ActorFlags, bIsExistRegistered))
 				{
 					RegisterStatus = bIsExistRegistered
 						? Argus::DeviceControl::ERegisterIsolationProcessStatus::AlreadyRegistered
@@ -902,9 +921,10 @@ NTSTATUS DeviceControlRegisterIsolationProcess(FDriverContext* Context, PDEVICE_
 						"role=isolation image=\"%.15s\" pid=%lu flags=0x%X\n",
 						reinterpret_cast<const char*>(PsGetProcessImageFileName(Process)),
 						HandleToULong(PsGetProcessId(Process)),
-						static_cast<uint32>(IsolationFlags)
+						static_cast<uint32>(ActorFlags)
 					);
 				}
+				PsReleaseProcessExitSynchronization(Process);
 			}
 			ObDereferenceObject(Process);
 		}
@@ -1351,6 +1371,73 @@ NTSTATUS DeviceControlGetIrpOperation(FDriverContext* Context, PDEVICE_OBJECT De
 	return STATUS_SUCCESS;
 }
 
+namespace
+{
+    using namespace Argus::DeviceControl;
+
+    // Pins a concrete endpoint through publication so exit cleanup cannot precede insertion.
+    struct FProcessRuleEndpoint
+    {
+        PEPROCESS Process = nullptr;
+        bool ExitHeld = false;
+
+        bool Acquire(const FProcessSelector& Selector) noexcept
+        {
+            if (Selector.Kind == EProcessSelector::Any)
+                return true;
+            if (!NT_SUCCESS(PsLookupProcessByProcessId(ULongToHandle(Selector.ProcessId), &Process)))
+                return false;
+            if (PsGetProcessCreateTimeQuadPart(Process) != Selector.CreatedAt)
+                return false;
+            ExitHeld = NT_SUCCESS(PsAcquireProcessExitSynchronization(Process));
+            return ExitHeld;
+        }
+
+        ~FProcessRuleEndpoint() noexcept
+        {
+            if (ExitHeld) PsReleaseProcessExitSynchronization(Process);
+            if (Process) ObDereferenceObject(Process);
+        }
+    };
+
+    ERegisterProcessStatus RegisterProcessRule(FSecurityManager& Manager, const FRegisterProcessRule& Request)
+    {
+        const bool ActorFirst = Request.Actor.ProcessId <= Request.Target.ProcessId;
+        const auto& First = ActorFirst ? Request.Actor : Request.Target;
+        const auto& Second = ActorFirst ? Request.Target : Request.Actor;
+        const bool SameProcess = First.ProcessId == Second.ProcessId;
+        FProcessRuleEndpoint Low, High;
+        if (!Low.Acquire(First) || (SameProcess && First.CreatedAt != Second.CreatedAt) ||
+            (!SameProcess && !High.Acquire(Second)))
+            return ERegisterProcessStatus::ProcessNotFound;
+
+        PEPROCESS SecondProcess = SameProcess ? Low.Process : High.Process;
+        PEPROCESS Actor = ActorFirst ? Low.Process : SecondProcess;
+        PEPROCESS Target = ActorFirst ? SecondProcess : Low.Process;
+        bool Duplicate = false;
+        const bool Added = Manager.RegisterProcessRule(Actor, Target, Request.Flags, Duplicate);
+        if (Added) return ERegisterProcessStatus::Success;
+        return Duplicate ? ERegisterProcessStatus::AlreadyRegistered : ERegisterProcessStatus::AllocationFailed;
+    }
+
+    NTSTATUS DeviceControlRegisterProcessRule(FDriverContext* Context, PIRP Irp)
+    {
+        const auto& Io = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl;
+        if (!Context) return STATUS_DEVICE_NOT_READY;
+        if (Io.InputBufferLength != sizeof(FRegisterProcessRule)) return STATUS_INVALID_BUFFER_SIZE;
+        if (Io.OutputBufferLength < sizeof(FOutRegisterProcess)) return STATUS_BUFFER_TOO_SMALL;
+        void* Buffer = Irp->AssociatedIrp.SystemBuffer;
+        if (!Buffer) return STATUS_INVALID_PARAMETER;
+        if (!Context->GetAgentState().IsAgentProcess(IoGetRequestorProcess(Irp))) return STATUS_ACCESS_DENIED;
+        const auto Request = *static_cast<const FRegisterProcessRule*>(Buffer);
+        if (!IsValidProcessRule(Request)) return STATUS_INVALID_PARAMETER;
+        const FOutRegisterProcess Result{RegisterProcessRule(Context->GetSecurityManager(), Request)};
+        RtlCopyMemory(Buffer, &Result, sizeof(Result));
+        Irp->IoStatus.Information = sizeof(Result);
+        return STATUS_SUCCESS;
+    }
+}
+
 namespace Driver
 {
 	NTSTATUS ArgusDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
@@ -1378,6 +1465,9 @@ namespace Driver
 			break;
 		case Argus::DeviceControl::IoctlCodeRegisterAgent:
 			Status = DeviceControlRegisterAgent(GDriverContext, DeviceObject, Irp);
+			break;
+		case Argus::DeviceControl::IoctlCodeRegisterProcessRule:
+			Status = DeviceControlRegisterProcessRule(GDriverContext, Irp);
 			break;
 		case Argus::DeviceControl::IoctlCodeRegisterProcess:
 			Status = DeviceControlRegisterProcess(GDriverContext, DeviceObject, Irp);

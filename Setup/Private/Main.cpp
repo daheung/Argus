@@ -383,16 +383,6 @@ namespace
 		return WaitForState(Service, SERVICE_STOPPED);
 	}
 
-	bool Start(SC_HANDLE Service)
-	{
-		if (!StartServiceW(Service, 0, nullptr) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
-		{
-			Error(L"StartServiceW");
-			return false;
-		}
-		return WaitForState(Service, SERVICE_RUNNING);
-	}
-
 	bool RemoveDriverService(SC_HANDLE Manager)
 	{
 		FServiceHandle Driver(OpenServiceW(Manager, DriverServiceName,
@@ -447,7 +437,7 @@ namespace
 		}
 		{
 			FServiceHandle Existing(OpenServiceW(Manager.Get(), AgentServiceName,
-				SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_CHANGE_CONFIG | SERVICE_START));
+				SERVICE_STOP | SERVICE_QUERY_STATUS));
 			if (Existing.Get() != nullptr && !Stop(Existing.Get())) return false;
 			if (Existing.Get() == nullptr && GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST)
 			{
@@ -485,16 +475,16 @@ namespace
 		const std::wstring Command = L"\"" + AgentPath + L"\" --service";
 		const wchar_t Dependencies[] = L"ArgusKernel\0";
 		FServiceHandle Agent(OpenServiceW(Manager.Get(), AgentServiceName,
-			SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS | WRITE_DAC));
+			SERVICE_CHANGE_CONFIG | WRITE_DAC));
 		if (Agent.Get() == nullptr && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST)
 		{
 			Agent.Reset(CreateServiceW(Manager.Get(), AgentServiceName, L"Argus Agent",
-				SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS | WRITE_DAC,
-				SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+				SERVICE_CHANGE_CONFIG | WRITE_DAC,
+				SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
 				Command.c_str(), nullptr, nullptr, Dependencies, L"LocalSystem", nullptr));
 		}
 		else if (Agent.Get() != nullptr && !ChangeServiceConfigW(Agent.Get(), SERVICE_WIN32_OWN_PROCESS,
-			SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, Command.c_str(), nullptr, nullptr,
+			SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, Command.c_str(), nullptr, nullptr,
 			Dependencies, L"LocalSystem", nullptr, L"Argus Agent"))
 		{
 			Error(L"ChangeServiceConfigW");
@@ -518,14 +508,7 @@ namespace
 			std::wprintf(L"Argus installed. Restart Windows before starting the services.\n");
 			return true;
 		}
-		FServiceHandle Driver(OpenServiceW(Manager.Get(), DriverServiceName,
-			SERVICE_START | SERVICE_QUERY_STATUS));
-		if (Driver.Get() == nullptr || !Start(Driver.Get()) || !Start(Agent.Get()))
-		{
-			if (Driver.Get() == nullptr) Error(L"OpenServiceW(ArgusKernel)");
-			return false;
-		}
-		std::wprintf(L"Argus installed and running.\n");
+		std::wprintf(L"Argus installed. Start the services manually.\n");
 		return true;
 	}
 
@@ -752,16 +735,9 @@ namespace
 		if (NeedReboot)
 		{
 			std::fwprintf(stderr, L"Driver installation requires a restart.\n");
-			return false; // Do not let MSI start an Agent whose driver is unavailable.
-		}
-		FServiceHandle Driver(OpenServiceW(Manager.Get(), DriverServiceName,
-			SERVICE_START | SERVICE_QUERY_STATUS));
-		if (Driver.Get() == nullptr)
-		{
-			Error(L"OpenServiceW(ArgusKernel)");
 			return false;
 		}
-		return Start(Driver.Get());
+		return true;
 	}
 
 	// Called before MSI removes its files, after MSI stops the Agent service.

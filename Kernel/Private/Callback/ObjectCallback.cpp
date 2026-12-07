@@ -1,12 +1,45 @@
 #include "ObjectCallback.h"
 #include "Kernel/Private/DriverContext.h"
 #include "Kernel/Private/Logging.h"
-
-extern "C" UCHAR* PsGetProcessImageFileName(PEPROCESS Process);
-
+#include "Kernel/Internal/Native/NtPlatform.h"
 
 namespace
 {
+	FSecurityExecutionResult ExecuteHandleOperation(FSecurityManager& Manager, const OB_PRE_OPERATION_INFORMATION& Info,
+		PEPROCESS Recipient, PEPROCESS TargetProcess, PETHREAD TargetThread) noexcept
+	{
+		FSecurityHandleView Common{};
+		Common.TargetKind = TargetThread ? ESecurityTargetKind::Thread : ESecurityTargetKind::Process;
+		Common.TargetProcess = FSecurityProcessView::FromObject(TargetProcess);
+		Common.TargetThread = TargetThread;
+		Common.Recipient = FSecurityProcessView::FromObject(Recipient);
+		Common.Initiator = FSecurityProcessView::FromObject(PsGetThreadProcess(PsGetCurrentThread()));
+		Common.bKernelHandle = Info.KernelHandle != 0;
+
+		switch (Info.Operation)
+		{
+		case OB_OPERATION_HANDLE_CREATE:
+		{
+			const auto& Parameters = Info.Parameters->CreateHandleInformation;
+			FSecurityHandleCreateView View{Common};
+			View.OriginalDesiredAccess = Parameters.OriginalDesiredAccess;
+			View.DesiredAccess = Parameters.DesiredAccess;
+			return Manager.Execute(View);
+		}
+		case OB_OPERATION_HANDLE_DUPLICATE:
+		{
+			const auto& Parameters = Info.Parameters->DuplicateHandleInformation;
+			FSecurityHandleDuplicateView View{Common};
+			View.SourceOwner = FSecurityProcessView::FromObject(static_cast<PEPROCESS>(Parameters.SourceProcess));
+			View.OriginalDesiredAccess = Parameters.OriginalDesiredAccess;
+			View.DesiredAccess = Parameters.DesiredAccess;
+			return Manager.Execute(View);
+		}
+		default:
+			return {};
+		}
+	}
+
 	/**
 	 * @brief Gets the requested-access field that a pre-callback can reduce.
 	 * @param Information The pending handle create or duplicate operation.
@@ -24,25 +57,6 @@ namespace
 			return nullptr;
 		}
 	}
-
-	constexpr ACCESS_MASK ProcessTerminate		 = 0x0001;
-	constexpr ACCESS_MASK ProcessCreateThread	 = 0x0002;
-	constexpr ACCESS_MASK ProcessVMOperation	 = 0x0008;
-	constexpr ACCESS_MASK ProcessVMWrite		 = 0x0020;
-	constexpr ACCESS_MASK ProcessDupHandle		 = 0x0040;
-	constexpr ACCESS_MASK ProcessCreateProcess	 = 0x0080;
-	constexpr ACCESS_MASK ProcessSetQuota		 = 0x0100;
-	constexpr ACCESS_MASK ProcessSetInformation  = 0x0200;
-	constexpr ACCESS_MASK ProcessSuspendResume	 = 0x0800;
-
-	constexpr ACCESS_MASK ThreadTerminate			  = 0x0001;
-	constexpr ACCESS_MASK ThreadSuspendResume		  = 0x0002;
-	constexpr ACCESS_MASK ThreadSetContext			  = 0x0010;
-	constexpr ACCESS_MASK ThreadSetInformation		  = 0x0020;
-	constexpr ACCESS_MASK ThreadSetThreadToken		  = 0x0080;
-	constexpr ACCESS_MASK ThreadImpersonate			  = 0x0100;
-	constexpr ACCESS_MASK ThreadDirectImpersonation	  = 0x0200;
-	constexpr ACCESS_MASK ThreadSetLimitedInformation = 0x0400;
 
 	UCHAR TerminateAccessRemovedContext = 0;
 }
@@ -121,7 +135,7 @@ void FObjectCallback::OnPostOperationCallback(void* RegistrationContext, POB_POS
 		return;
 	}
 
-	if ((GrantedAccess & ProcessTerminate) != 0)
+	if ((GrantedAccess & Argus::WIntl::ProcessTerminate) != 0)
 	{
 		PEPROCESS TargetProcess = static_cast<PEPROCESS>(Information->Object);
 		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "handle.rights_not_removed",
@@ -161,19 +175,22 @@ void FObjectCallback::FPreOperationProcessRules::ApplyRule(
 	OB_PRE_OPERATION_INFORMATION& Information
 ) noexcept 
 {
+	if (NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(HandleOwnerProcess, TargetProcess)))
+	{
+		return;
+	}
 	auto& AgentState = Context.GetAgentState();
 	const bool bIsAgentProcess = AgentState.IsAgentProcess(TargetProcess);
 
-	auto& ProtProcessRegistry = Context.GetProtectedProcessRegistry();
-	const bool bIsProtectedProcess = ProtProcessRegistry.IsProtectedProcess(TargetProcess);
-
-	auto& IsoProcessRegistry = Context.GetIsolationProcessRegistry();
-	const bool bIsIsolationProcess = IsoProcessRegistry.IsIsolatedProcess(HandleOwnerProcess);
+	const auto Decision = ExecuteHandleOperation(Context.GetSecurityManager(), Information,
+		HandleOwnerProcess, TargetProcess, nullptr);
+	const bool bHasTargetRule = Decision.ReduceTargetRights;
+	const bool bHasActorRule = Decision.HasActorRule;
 
 	// Agent and protected status describe the target process; isolation status describes the handle owner.
 	// For a duplicated handle, the owner is the process receiving that handle.
 	// Skip requests with no matching policy and handles owned by their target process.
-	const bool bIsTargetProcess = bIsAgentProcess || bIsProtectedProcess || bIsIsolationProcess;
+	const bool bIsTargetProcess = bIsAgentProcess || bHasTargetRule || bHasActorRule;
 	if (bIsTargetProcess)
 	{
 		const char* OperationName = Information.Operation == OB_OPERATION_HANDLE_CREATE ? "CREATE" : "DUPLICATE";
@@ -186,8 +203,8 @@ void FObjectCallback::FPreOperationProcessRules::ApplyRule(
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)),
 			HandleToULong(PsGetProcessId(TargetProcess)),
 			bIsAgentProcess ? 1u : 0u,
-			bIsProtectedProcess ? 1u : 0u,
-			bIsIsolationProcess ? 1u : 0u
+			bHasTargetRule ? 1u : 0u,
+			bHasActorRule ? 1u : 0u
 		);
 	}
 	const bool bIsTargetItself = HandleOwnerProcess == TargetProcess;
@@ -208,14 +225,16 @@ void FObjectCallback::FPreOperationProcessRules::ApplyRule(
 	{
 		ApplyAgentProcessRule(Context, HandleOwnerProcess, TargetProcess, Information);
 	}
-	if (bIsProtectedProcess)
+	if (bHasTargetRule)
 	{
-		ApplyProtectedProcessRule(Context, HandleOwnerProcess, TargetProcess, Information);
+		ApplyTargetProcessRule(Context, HandleOwnerProcess, TargetProcess, Information);
 	}
-	if (bIsIsolationProcess)
+	if (Decision.ReduceActorRights)
 	{
-		ApplyIsolationProcessRule(Context, HandleOwnerProcess, TargetProcess, Information);
+		ApplyActorProcessRule(Context, HandleOwnerProcess, TargetProcess, Information);
 	}
+
+	constexpr ACCESS_MASK ProcessTerminate = Argus::WIntl::ProcessTerminate;
 	if ((BeforeMask & ProcessTerminate) != 0 &&
 		(*DesiredAccess & ProcessTerminate) == 0)
 	{
@@ -241,7 +260,7 @@ void FObjectCallback::FPreOperationProcessRules::ApplyAgentProcessRule(
 	if (DesiredAccess != nullptr)
 	{
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
-		*DesiredAccess &= ~ProcessTerminate;
+		*DesiredAccess &= ~Argus::WIntl::ProcessTerminate;
 		const ACCESS_MASK RemovedMask = BeforeMask & ~*DesiredAccess;
 		if (RemovedMask != 0)
 		{
@@ -262,7 +281,7 @@ void FObjectCallback::FPreOperationProcessRules::ApplyAgentProcessRule(
 	}
 }
 
-void FObjectCallback::FPreOperationProcessRules::ApplyProtectedProcessRule(
+void FObjectCallback::FPreOperationProcessRules::ApplyTargetProcessRule(
 	FDriverContext& Context, 
 	PEPROCESS HandleOwnerProcess, 
 	PEPROCESS TargetProcess, 
@@ -279,12 +298,12 @@ void FObjectCallback::FPreOperationProcessRules::ApplyProtectedProcessRule(
 	if (DesiredAccess != nullptr)
 	{
 		constexpr ACCESS_MASK RemoveMask = 
-			ProcessTerminate	|	// Terminate the target process.
-			ProcessCreateThread		|	// Create a thread in the target process.
-			ProcessVMOperation		|	// Change the target process's address space.
-			ProcessVMWrite			|	// Write to the target process's memory.
-			ProcessDupHandle		|	// Duplicate handles to or from the target process.
-			ProcessCreateProcess;		// Use the target process as a new process's parent.
+			Argus::WIntl::ProcessTerminate		|	// Terminate the target process.
+			Argus::WIntl::ProcessCreateThread	|	// Create a thread in the target process.
+			Argus::WIntl::ProcessVMOperation	|	// Change the target process's address space.
+			Argus::WIntl::ProcessVMWrite		|	// Write to the target process's memory.
+			Argus::WIntl::ProcessDupHandle		|	// Duplicate handles to or from the target process.
+			Argus::WIntl::ProcessCreateProcess;		// Use the target process as a new process's parent.
 
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
 		*DesiredAccess &= ~RemoveMask;
@@ -308,7 +327,7 @@ void FObjectCallback::FPreOperationProcessRules::ApplyProtectedProcessRule(
 	}
 }
 
-void FObjectCallback::FPreOperationProcessRules::ApplyIsolationProcessRule(
+void FObjectCallback::FPreOperationProcessRules::ApplyActorProcessRule(
 	FDriverContext& Context, 
 	PEPROCESS HandleOwnerProcess, 
 	PEPROCESS TargetProcess, 
@@ -323,29 +342,15 @@ void FObjectCallback::FPreOperationProcessRules::ApplyIsolationProcessRule(
 	ACCESS_MASK* DesiredAccess = GetDesiredAccess(Information);
 	if (DesiredAccess != nullptr)
 	{
-		EIsolationFlags Flags = EIsolationFlags::None;
-		const bool bGetFlagsSucceed = Context.GetIsolationProcessRegistry().GetProcessFlags(HandleOwnerProcess, Flags);
-		if (!bGetFlagsSucceed)
-		{
-			return;
-		}
-
-		const uint32 CurrentFlags = static_cast<uint32>(Flags);
-		const uint32 TargetFlags  = static_cast<uint32>(EIsolationFlags::RestrictProcessHandleRights);
-		const bool bIsRestrictIsoProcess = (CurrentFlags & TargetFlags) != 0;
-		if (!bIsRestrictIsoProcess)
-		{
-			return;
-		}
-
+		CORE_UNREFERENCED_PARAMETER(Context);
 		constexpr ACCESS_MASK RemoveMask = 
-			ProcessTerminate		|	// Terminate the target process.
-			ProcessCreateThread		|	// Create a thread in the target process.
-			ProcessVMOperation		|	// Change the target process's address space.
-			ProcessVMWrite			|	// Write to the target process's memory.
-			ProcessDupHandle		|	// Duplicate handles to or from the target process.
-			ProcessCreateProcess	|	// Use the target process as a new process's parent.
-			ProcessSuspendResume;		// Suspend or resume the target process.
+			Argus::WIntl::ProcessTerminate		|	// Terminate the target process.
+			Argus::WIntl::ProcessCreateThread	|	// Create a thread in the target process.
+			Argus::WIntl::ProcessVMOperation	|	// Change the target process's address space.
+			Argus::WIntl::ProcessVMWrite		|	// Write to the target process's memory.
+			Argus::WIntl::ProcessDupHandle		|	// Duplicate handles to or from the target process.
+			Argus::WIntl::ProcessCreateProcess	|	// Use the target process as a new process's parent.
+			Argus::WIntl::ProcessSuspendResume;		// Suspend or resume the target process.
 
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
 		*DesiredAccess &= ~RemoveMask;
@@ -377,7 +382,7 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 ) noexcept
 {
 	PEPROCESS TargetProcess = IoThreadToProcess(TargetThread);
-	if (TargetProcess == nullptr)
+	if (TargetProcess == nullptr || NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(HandleOwnerProcess, TargetProcess)))
 	{
 		return;
 	}
@@ -385,16 +390,15 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 	auto& AgentState = Context.GetAgentState();
 	const bool bIsAgentProcess = AgentState.IsAgentProcess(TargetProcess);
 
-	auto& ProtProcessRegistry = Context.GetProtectedProcessRegistry();
-	const bool bIsProtectedProcess = ProtProcessRegistry.IsProtectedProcess(TargetProcess);
-
-	auto& IsoProcessRegistry = Context.GetIsolationProcessRegistry();
-	const bool bIsIsolationProcess = IsoProcessRegistry.IsIsolatedProcess(HandleOwnerProcess);
+	const auto Decision = ExecuteHandleOperation(Context.GetSecurityManager(), Information,
+		HandleOwnerProcess, TargetProcess, TargetThread);
+	const bool bHasTargetRule = Decision.ReduceTargetRights;
+	const bool bHasActorRule = Decision.HasActorRule;
 
 	// Agent and protected status describe the target process; isolation status describes the handle owner.
 	// For a duplicated handle, the owner is the process receiving that handle.
 	// Skip requests with no matching policy and handles owned by their target process.
-	const bool bIsTargetProcess = bIsAgentProcess || bIsProtectedProcess || bIsIsolationProcess;
+	const bool bIsTargetProcess = bIsAgentProcess || bHasTargetRule || bHasActorRule;
 	if (bIsTargetProcess)
 	{
 		const char* OperationName = Information.Operation == OB_OPERATION_HANDLE_CREATE ? "CREATE" : "DUPLICATE";
@@ -407,8 +411,8 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)),
 			HandleToULong(PsGetProcessId(TargetProcess)),
 			bIsAgentProcess ? 1u : 0u,
-			bIsProtectedProcess ? 1u : 0u,
-			bIsIsolationProcess ? 1u : 0u
+			bHasTargetRule ? 1u : 0u,
+			bHasActorRule ? 1u : 0u
 		);
 	}
 	const bool bIsTargetItself = HandleOwnerProcess == TargetProcess;
@@ -429,13 +433,15 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 	{
 		// Is Agent's thread
 	}
-	if (bIsProtectedProcess)
+	if (bHasTargetRule)
 	{
-		ApplyProtectedThreadRule(Context, HandleOwnerProcess, TargetProcess, TargetThread, Information);
+		ApplyTargetThreadRule(Context, HandleOwnerProcess, TargetProcess, TargetThread, Information);
 	}
-	if (bIsIsolationProcess)
+	if (bHasActorRule)
 	{
 	}
+
+	constexpr ACCESS_MASK ProcessTerminate = Argus::WIntl::ProcessTerminate;
 	if ((BeforeMask & ProcessTerminate) != 0 &&
 		(*DesiredAccess & ProcessTerminate) == 0)
 	{
@@ -443,7 +449,7 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 	}
 }
 
-void FObjectCallback::FPreOperationThreadRules::ApplyProtectedThreadRule(
+void FObjectCallback::FPreOperationThreadRules::ApplyTargetThreadRule(
 	FDriverContext& Context, 
 	PEPROCESS HandleOwnerProcess, 
 	PEPROCESS TargetProcess,
@@ -463,14 +469,14 @@ void FObjectCallback::FPreOperationThreadRules::ApplyProtectedThreadRule(
 	if (DesiredAccess != nullptr)
 	{
 		constexpr ACCESS_MASK RemoveMask =
-			ThreadTerminate				|	// Terminate the target thread.
-			ThreadSuspendResume			|	// Suspend or resume the target thread.
-			ThreadSetContext			|	// Change the target thread's execution context.
-			ThreadSetInformation		|	// Change the target thread's information.
-			ThreadSetThreadToken		|	// Set the target thread's impersonation token.
-			ThreadImpersonate			|	// Use the target thread's security context for impersonation.
-			ThreadDirectImpersonation	|	// Allow the target server thread to impersonate a client directly.
-			ThreadSetLimitedInformation;	// Change limited information about the target thread.
+			Argus::WIntl::ThreadTerminate				|	// Terminate the target thread.
+			Argus::WIntl::ThreadSuspendResume			|	// Suspend or resume the target thread.
+			Argus::WIntl::ThreadSetContext				|	// Change the target thread's execution context.
+			Argus::WIntl::ThreadSetInformation			|	// Change the target thread's information.
+			Argus::WIntl::ThreadSetThreadToken			|	// Set the target thread's impersonation token.
+			Argus::WIntl::ThreadImpersonate				|	// Use the target thread's security context for impersonation.
+			Argus::WIntl::ThreadDirectImpersonation		|	// Allow the target server thread to impersonate a client directly.
+			Argus::WIntl::ThreadSetLimitedInformation;		// Change limited information about the target thread.
 
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
 		*DesiredAccess &= ~RemoveMask;

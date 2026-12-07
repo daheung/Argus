@@ -6,6 +6,9 @@
 template <typename ElementType, typename SizeType, EPoolType PoolType>
 class TKrnlElLinearAllocator;
 
+template <typename ElementType, typename SizeType, int32 NumElements>
+class TKnrlElFixedAllocator;
+
 template <EPoolType PoolType, typename ElementType, typename AllocatorType>
 class TKrnlArray;
 
@@ -29,6 +32,15 @@ using TPageArray = TKrnlArray<EPoolType::Paged, ElementType, AllocatorType>;
 
 template <typename ElementType, typename AllocatorType = TKrnlElLinearAllocator<ElementType, int32, EPoolType::NonPaged>>
 using TNonPageArray = TKrnlArray<EPoolType::NonPaged, ElementType, AllocatorType>;
+
+template <size_t N, typename ElementType, typename AllocatorType = TKnrlElFixedAllocator<ElementType, int32, N>> 
+using TInlinePageArray	  = TKrnlArray<EPoolType::Paged   , ElementType, AllocatorType>;
+
+template <size_t N, typename ElementType, typename AllocatorType = TKnrlElFixedAllocator<ElementType, int32, N>> 
+using TInlineNonPageArray = TKrnlArray<EPoolType::NonPaged, ElementType, AllocatorType>;
+
+template <size_t N, typename ElementType, typename AllocatorType = TKnrlElFixedAllocator<ElementType, int32, N>>
+using TInlineArray = TInlinePageArray<N, ElementType, AllocatorType>;
 
 using TPageArrayLock = TKrnlContainerLock<EContainerLockType::Wait>;
 

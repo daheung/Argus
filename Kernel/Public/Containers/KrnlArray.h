@@ -471,7 +471,13 @@ public:
 			return true;
 		}
 
-		const USizeType NewMax = Argus::Allocator::CalculateGrowCapacity(CurrentMax, Required, MaxSize);
+		constexpr size_t AllocatorLimit = Argus::Allocator::TypeTraits::CapacityLimit<AllocatorType>;
+		constexpr USizeType Limit = AllocatorLimit < MaxSize ? static_cast<USizeType>(AllocatorLimit) : MaxSize;
+		if (Required > Limit)
+		{
+			return false;
+		}
+		const USizeType NewMax = Argus::Allocator::CalculateGrowCapacity(CurrentMax, Required, Limit);
 		return ResizeAllocation(static_cast<SizeType>(NewMax));
 	}
 
@@ -773,7 +779,7 @@ public:
 	}
 
 	template <typename Predicate>
-	FORCEINLINE SizeType FindIndexByPredicate(Predicate Pred) const noexcept
+	FORCEINLINE SizeType FindIndexByPredicate(Predicate&& Pred) const noexcept
 	{
 		const ElementType* Start = this->GetAllocation();
 		for (const ElementType* Data = Start; Data != Start + ArrayNum; ++Data)
@@ -853,12 +859,11 @@ public:
 	FORCEINLINE bool InsertUninitializedImpl(SizeType Index, SizeType Count)
 	{
 		const SizeType OldNum = ArrayNum;
-		const SizeType NewNum = OldNum + Count;
-
-		if ((USizeType)Count > (USizeType)ArrayMax - OldNum)
+		if (Index < 0 || Index > OldNum || !ResizeGrow(Count))
 		{
-			ReturnIfFalse(ResizeGrow(NewNum));
+			return false;
 		}
+		const SizeType NewNum = OldNum + Count;
 
 		ElementType* Data = GetData() + Index;
 		RelocateItemsFrom<ElementType>(Data + Count, Data, (OldNum - Index));

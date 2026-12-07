@@ -7,14 +7,18 @@
 ## 1. 현재 구조와 해결할 문제
 
 - Sigma v1은 **한 이벤트 레코드**의 필드를 비교하는 탐지 규칙이다. `IoctlCodeRegisterRule`(0x830)은 규칙 ID, 이벤트 종류, 조건식만 전달하며 역할, 차단 동작, 프로세스 인스턴스 범위는 표현하지 않는다. Agent의 파싱·직렬화는 있으나 커널 IOCTL 수신기는 아직 없다.
-- 작업 중인 `FBuiltInRuleStore`는 Sigma 규칙을 커널 메모리에 적재하지만, 현재 콜백에서 평가·집행하지 않는다. 이를 집행 규칙으로 해석해서는 안 된다.
+- 내장 탐지 규칙은 `FBuiltInDetectionRules`가 제공한다. 현재 프로세스 생성 콜백은 첫 일치 규칙을 찾아 정책 상태를 `AccessBlocked`로 설정한다. 아래 설계는 접근 효과를 별도 접근 규칙에서 정의한다. 규칙 공급 방식과 인스턴스 등록의 구분은 [프로젝트 용어](../README.md#정책과-규칙-용어)를 따른다.
 - Protected 대상은 Agent가 생성 알림을 폴링한 후 `maruexe.local.exe`라는 **기본 파일명**으로 골라 PID와 생성 시각을 등록한다. 생성과 등록 사이의 접근은 보호되지 않고, 알림 유실·Agent 중단에도 취약하다.
-- Isolation과 Protected는 서로 다른 `PEPROCESS` 레지스트리다. Protected는 접근 **대상**, Isolation은 접근 **주체**에 적용한다. 두 역할은 동시에 성립할 수 있지만 일부 알림 타입은 단일 `EPolicyRole`만 담는다. Isolation 플래그도 여러 위치에 중복 정의되어 있다.
+- `FSecurityProcessRules`는 등록된 프로세스 P마다 `P → Any`와 `Any → P` 범위를 독립적으로 보관한다. 두 범위를 동시에 등록할 수 있고, 작업 플래그가 0이어도 해당 범위의 등록은 유효하다. 일부 기존 알림 타입은 단일 `EPolicyRole`만 담는다.
 - 프로세스 생성 콜백은 현재 생성 **주체의** Isolation 플래그로 자식 생성을 막는다. 이는 **새 자식에게** Isolation 역할을 부여하는 작업과 별개다.
 
 목표는 정책 작성자가 `어떤 프로세스가, 어떤 자원에, 어떤 작업을 할 때, 무엇을 차단할지` 등록하게 하고, 기존 Sigma의 단일 이벤트 탐지 의미·ID·프로토콜을 유지하는 것이다.
 
 ## 2. 규칙의 소유권과 경계
+
+### Windows 보호 프로세스(PP) 처리 제안
+
+2026-12-07 설계 메모. 핸들 접근을 요청한 프로세스가 `PsGetProcessProtection` 조회 결과 PP(Protected Process)이면, Argus 정책 평가를 건너뛰고 요청을 Windows의 기본 접근 검사로 넘기는 방안을 검토한다. PPL(Protected Process Light)의 처리 범위는 별도로 결정한다.
 
 | 구분 | Sigma DetectionRule | Argus ProcessPolicy + ResourceAccessRule |
 | --- | --- | --- |

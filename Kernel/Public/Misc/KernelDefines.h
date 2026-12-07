@@ -10,12 +10,14 @@
 #include <wdm.h>
 #include <wdmsec.h>
 #include <dontuse.h>
+#include <ntimage.h>
+
 
 #include "Core/Public/Memory/Memory.h"
 
 #define MAJOR_VERSION 0x01
-#define MINOR_VERSION 0x04
-#define PATCH_VERSION 0x12
+#define MINOR_VERSION 0x05
+#define PATCH_VERSION 0x06
 
 #if !defined(NDEBUG)
 	#define DEBUG

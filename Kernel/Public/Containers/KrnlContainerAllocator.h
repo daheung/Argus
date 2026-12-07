@@ -614,6 +614,12 @@ using TKrnlElFixedAllocator = TKnrlElFixedAllocator<ElementType, SizeType, NumEl
 
 namespace Argus::Allocator::TypeTraits
 {
+    template <typename AllocatorType>
+    inline constexpr size_t CapacityLimit = static_cast<size_t>(INDEX_NONE);
+
+    template <typename ElementType, typename SizeType, int32 N>
+    inline constexpr size_t CapacityLimit<TKnrlElFixedAllocator<ElementType, SizeType, N>> = N;
+
     /**
      * 서로 다른 Allocator 간의 Swap 가능 여부와 처리 방법에 대한 설계 메모.
      *

@@ -7,10 +7,170 @@
 #include "Kernel/Private/DriverContext.h"
 #include "Kernel/Private/DeviceControl/DeviceControl.h"
 #include "Kernel/Private/Logging.h"
+#include "Kernel/Internal/Native/NtPlatform.h"
 
 FDriverContext* GDriverContext = nullptr;
 
 #if defined(DEBUG)
+
+namespace
+{
+	constexpr ULONG SnapshotTag = 'nSgA';
+	constexpr ACCESS_MASK ProcessQueryInformationAccess = 0x0400;
+
+	struct FSnapshotEntry
+	{
+		HANDLE Value;
+		SIZE_T HandleCount, PointerCount;
+		ACCESS_MASK GrantedAccess;
+		ULONG TypeIndex, Attributes, Reserved;
+	};
+
+	struct FHandleSnapshot
+	{
+		ULONG_PTR Count, Reserved;
+		FSnapshotEntry Entries[1];
+	};
+
+	static_assert(sizeof(FSnapshotEntry) == 40 && FIELD_OFFSET(FHandleSnapshot, Entries) == 16);
+
+	template <typename Query>
+	NTSTATUS QuerySnapshotBuffer(ULONG Capacity, ULONG Limit, Query Read, void*& Buffer, ULONG& Used)
+	{
+		while (Capacity <= Limit)
+		{
+			void* data = ExAllocatePool2(POOL_FLAG_PAGED, Capacity, SnapshotTag);
+			if (!data)
+				return STATUS_INSUFFICIENT_RESOURCES;
+
+			Used = 0;
+			NTSTATUS status = Read(data, Capacity, &Used);
+			if (NT_SUCCESS(status) && Used <= Capacity)
+			{
+				Buffer = data;
+				return status;
+			}
+			ExFreePoolWithTag(data, SnapshotTag);
+			if (NT_SUCCESS(status))
+				return STATUS_DATA_ERROR;
+			if (status != STATUS_INFO_LENGTH_MISMATCH && status != STATUS_BUFFER_TOO_SMALL &&
+				status != STATUS_BUFFER_OVERFLOW)
+				return status;
+			Capacity = Used > Capacity * 2 ? Used : Capacity * 2;
+		}
+		return STATUS_INSUFFICIENT_RESOURCES;
+	}
+
+	void PrintSnapshotEntry(HANDLE ProcessHandle, ULONG Pid, const FSnapshotEntry& Entry)
+	{
+		HANDLE handle = nullptr;
+		NTSTATUS status = ZwDuplicateObject(ProcessHandle, Entry.Value, NtCurrentProcess(),
+			&handle, 0, OBJ_KERNEL_HANDLE, 0);
+		const UNICODE_STRING unavailable = RTL_CONSTANT_STRING(L"<unavailable>");
+		const UNICODE_STRING unnamed = RTL_CONSTANT_STRING(L"<unnamed>");
+		const UNICODE_STRING fileType = RTL_CONSTANT_STRING(L"File");
+		const UNICODE_STRING* type = &unavailable;
+		const UNICODE_STRING* name = &unavailable;
+		void* typeBuffer = nullptr;
+		void* nameBuffer = nullptr;
+		PFLT_FILE_NAME_INFORMATION fileName = nullptr;
+		ULONG used = 0;
+		if (NT_SUCCESS(status))
+		{
+			status = QuerySnapshotBuffer(512, 128 * 1024, [&](void* data, ULONG size, PULONG length)
+			{
+				return ZwQueryObject(handle, ObjectTypeInformation, data, size, length);
+			}, typeBuffer, used);
+		}
+		if (NT_SUCCESS(status))
+		{
+			type = &static_cast<PPUBLIC_OBJECT_TYPE_INFORMATION>(typeBuffer)->TypeName;
+			if (RtlEqualUnicodeString(type, &fileType, FALSE))
+			{
+				// Keep the synchronous registration path from issuing file name I/O.
+				PVOID file = nullptr;
+				status = ObReferenceObjectByHandle(handle, 0, *IoFileObjectType, KernelMode, &file, nullptr);
+				if (NT_SUCCESS(status))
+				{
+					status = FltGetFileNameInformationUnsafe(static_cast<PFILE_OBJECT>(file), nullptr,
+						FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_CACHE_ONLY, &fileName);
+					if (NT_SUCCESS(status))
+						name = &fileName->Name;
+					ObDereferenceObject(file);
+				}
+			}
+			else
+			{
+				constexpr auto ObjectNameClass = static_cast<OBJECT_INFORMATION_CLASS>(1);
+				status = QuerySnapshotBuffer(512, 128 * 1024, [&](void* data, ULONG size, PULONG length)
+				{
+					return ZwQueryObject(handle, ObjectNameClass, data, size, length);
+				}, nameBuffer, used);
+				if (NT_SUCCESS(status))
+					name = &static_cast<POBJECT_NAME_INFORMATION>(nameBuffer)->Name;
+			}
+		}
+		DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+			"[Argus] pid=%lu handle=0x%Ix typeIndex=%lu access=0x%08lX status=0x%08X type=%wZ name=%wZ\n",
+			Pid, reinterpret_cast<ULONG_PTR>(Entry.Value), Entry.TypeIndex, Entry.GrantedAccess,
+			static_cast<ULONG>(status), type, name->Length ? name : &unnamed);
+		if (fileName) FltReleaseFileNameInformation(fileName);
+		if (nameBuffer) ExFreePoolWithTag(nameBuffer, SnapshotTag);
+		if (typeBuffer) ExFreePoolWithTag(typeBuffer, SnapshotTag);
+		if (handle) ZwClose(handle);
+	}
+
+}
+
+namespace Driver
+{
+	_IRQL_requires_(PASSIVE_LEVEL)
+	NTSTATUS PrintDebugAgentSnapshot(PEPROCESS process)
+	{
+		const ULONG Pid = HandleToULong(PsGetProcessId(process));
+
+		PUNICODE_STRING image = nullptr;
+		const NTSTATUS imageStatus = SeLocateProcessImageName(process, &image);
+		if (NT_SUCCESS(imageStatus))
+		{
+			DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[Argus] pid=%lu image=%wZ\n", Pid, image);
+			ExFreePool(image);
+		}
+		else
+			DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_WARNING_LEVEL, "[Argus] pid=%lu imageStatus=0x%08X\n",
+				Pid, static_cast<ULONG>(imageStatus));
+
+		HANDLE handle = nullptr;
+		NTSTATUS status = ObOpenObjectByPointer(process, OBJ_KERNEL_HANDLE | OBJ_FORCE_ACCESS_CHECK, nullptr,
+			ProcessQueryInformationAccess | PROCESS_DUP_HANDLE, *PsProcessType, KernelMode, &handle);
+		if (!NT_SUCCESS(status))
+			return status;
+
+		void* buffer = nullptr;
+		ULONG used = 0;
+		status = QuerySnapshotBuffer(32 * 1024, 16 * 1024 * 1024, [&](void* data, ULONG size, PULONG length)
+		{
+			return ZwQueryInformationProcess(handle, ProcessHandleInformation, data, size, length);
+		}, buffer, used);
+		if (NT_SUCCESS(status))
+		{
+			const auto* snapshot = static_cast<const FHandleSnapshot*>(buffer);
+			const ULONG header = FIELD_OFFSET(FHandleSnapshot, Entries);
+			if (used < header || snapshot->Count > (used - header) / sizeof(FSnapshotEntry))
+				status = STATUS_DATA_ERROR;
+			else
+			{
+				DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[Argus] pid=%lu handles=%Iu\n", Pid, snapshot->Count);
+				for (SIZE_T i = 0; i < snapshot->Count; ++i)
+					PrintSnapshotEntry(handle, Pid, snapshot->Entries[i]);
+			}
+			ExFreePoolWithTag(buffer, SnapshotTag);
+		}
+		ZwClose(handle);
+		return status;
+	}
+}
+
 void NTAPI FDriverContext::SampleOperationQueues(void* Context) noexcept
 {
 	auto& Driver = *static_cast<FDriverContext*>(Context);
@@ -52,9 +212,6 @@ static void HandleProcessNotifyRoutineFunc(PEPROCESS Process, HANDLE ProcessId, 
 		// Process exit cannot be rejected; use this callback for policy cleanup.
 		GDriverContext->GetProcessCallback().OnProcessExitNotify(Process, ProcessId);
 
-		// Release process references retained by the two independent registries.
-		GDriverContext->GetProtectedProcessRegistry().UnregisterProcess(Process, nullptr);
-		GDriverContext->GetIsolationProcessRegistry().UnregisterProcess(Process, nullptr);
 
 		// Clear the Agent registration if the exiting process is the Agent.
 		GDriverContext->GetAgentState().OnProcessExit(Process);
@@ -135,6 +292,14 @@ static NTSTATUS HandleRegistryCallbackFunc(void* Context, void* ArgumentA, void*
 	DriverContext->GetRegistryNotifyQueue().OnRegistryNotify(CallbackStatus, Context, ArgumentA, ArgumentB);
 	
 	return CallbackStatus;
+}
+
+NTSTATUS FDriverContext::InitializeContext(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept
+{
+	CORE_UNREFERENCED_PARAMETER(DriverObject);
+	CORE_UNREFERENCED_PARAMETER(RegistryPath);
+	WIntlDynamic.Init();
+	return STATUS_SUCCESS;
 }
 
 NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept
@@ -362,6 +527,21 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 	}
 	ConstructItem(GDriverContext, 'erCk');
 
+	NTSTATUS SecureBootInfo = ZwQuerySystemInformation(SystemSecureBootInformation, &GDriverContext->SystemSecureBootInformation, sizeof(SYSTEM_SECUREBOOT_INFORMATION), NULL);
+	if (!NT_SUCCESS(SecureBootInfo))
+	{
+		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "driver.secure_boot_query_failed",
+			"status=0x%08X\n", static_cast<ULONG>(SecureBootInfo));
+	}
+
+	GDriverContext->SystemCodeIntegrityInfo.Length = sizeof(SYSTEM_CODEINTEGRITY_INFORMATION);
+	NTSTATUS CodeIntegrityInfo = ZwQuerySystemInformation(SystemCodeIntegrityInformation, &GDriverContext->SystemCodeIntegrityInfo, sizeof(SYSTEM_CODEINTEGRITY_INFORMATION), NULL);
+	if (!NT_SUCCESS(CodeIntegrityInfo))
+	{
+		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "driver.code_integrity_query_failed",
+			"status=0x%08X\n", static_cast<ULONG>(CodeIntegrityInfo));
+	}
+
 	if (!GDriverContext->GetSecurityManager().InitializeStorage())
 	{
 		CleanupDriver();
@@ -387,6 +567,13 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 	DriverObject->MajorFunction[IRP_MJ_CREATE] = Driver::ArgusCreateClose;
 	DriverObject->MajorFunction[IRP_MJ_CLOSE ] = Driver::ArgusCreateClose;
 	DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = Driver::ArgusDeviceControl;
+
+	Status = GDriverContext->InitializeContext(DriverObject, RegistryPath);
+	if (!NT_SUCCESS(Status))
+	{
+		CleanupDriver();
+		return Status;
+	}
 
 	Status = GDriverContext->InitializeCallbacks(DriverObject, RegistryPath);
 	if (!NT_SUCCESS(Status))

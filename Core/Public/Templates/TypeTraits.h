@@ -46,6 +46,8 @@
 #include "Core/Public/Templates/RemoveReference.h"
 #include "Core/Public/Templates/RemovePointer.h"
 #include "Core/Public/Templates/Conditional.h"
+#include "Core/Public/Templates/Template.h"
+
 
 #define TEMPLATE_REQUIRES(...) \
 	typename = typename TEnableIf<(__VA_ARGS__), void>::Type
@@ -76,7 +78,7 @@ private:
 	typedef char No [1];
 	typedef char Yes[2];
 
-	template <auto G, auto... A, typename TEnableIf<(static_cast<void>(G(A...)), true)>::Type* = nullptr>
+	template <auto G, auto... A, typename TEnableIf<(static_cast<void>(Invoke(G, A...)), true)>::Type* = nullptr>
 	static constexpr FORCEINLINE Yes& Test(int) noexcept;
 
 	template <auto, auto...>

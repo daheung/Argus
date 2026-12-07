@@ -2,6 +2,7 @@
 
 #include "Kernel/Public/Misc/KernelDefines.h"
 #include "Kernel/Private/Protection/Rule.h"
+#include "SecurityProcessRules.h"
 #include "Kernel/Private/Security/새 폴더/SecurityStorageTypes.h"
 #include "Kernel/Private/Security/새 폴더/SecurityLogQueue.h"
 #include "Kernel/Private/Security/새 폴더/SecurityProcessRegistry.h"
@@ -13,12 +14,27 @@ enum class ESecurityTargetKind : uint8
 	File,
 };
 
+struct FSecurityExecutionResult
+{
+	uint32 DetectionRuleIndex = static_cast<uint32>(INDEX_NONE);
+	bool HasActorRule = false;
+	bool BlockCreation = false;
+	bool ReduceActorRights = false;
+	bool ReduceTargetRights = false;
+};
+
 struct FSecurityProcessView
 {
 	// Object is borrowed for this evaluation only. PID alone is not an identity.
 	PEPROCESS Object = nullptr;
 	uint32 ProcessId = 0;
 	int64 CreatedAt = 0;
+
+	static FSecurityProcessView FromObject(PEPROCESS Process) noexcept
+	{
+		if (!Process) return {};
+		return {Process, HandleToULong(PsGetProcessId(Process)), PsGetProcessCreateTimeQuadPart(Process)};
+	}
 };
 
 struct FSecurityProcessCreateView
@@ -28,6 +44,11 @@ struct FSecurityProcessCreateView
 	PCUNICODE_STRING ImagePath = nullptr; // Borrowed from the creation callback.
 	PCUNICODE_STRING CommandLine = nullptr;
 	bool bExactImagePathAvailable = false;
+};
+
+struct FSecurityProcessExitView
+{
+	FSecurityProcessView Exiting{};
 };
 
 struct FSecurityHandleView
@@ -98,8 +119,22 @@ public:
 	FORCEINLINE explicit FSecurityManager(uint32 PoolTag) noexcept
 		: LogQueue(PoolTag)
 		, ProcessRegistry(PoolTag)
+		, ProcessRules(PoolTag)
 	{
 	}
+
+	const FSecurityProcessRules& GetProcessRules() const noexcept { return ProcessRules; }
+
+	/**
+	 * @brief Publish a process rule keyed by the ordered actor and target.
+	 * @param Actor Requesting process, or nullptr for any actor.
+	 * @param Target Target process, or nullptr for any target.
+	 * @param Flags Actions for this registration.
+	 * @param[out] AlreadyRegistered True when the key already exists. Its flags are preserved.
+	 * @pre IRQL <= APC_LEVEL. Keep concrete endpoints live through registration.
+	 * @return True when a new rule was inserted. At least one endpoint must be concrete.
+	 */
+	bool RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Argus::Policy::EProcessPolicyFlags Flags, bool& AlreadyRegistered) noexcept;
 
 	FSecurityManager(const FSecurityManager&) = delete;
 	FSecurityManager& operator=(const FSecurityManager&) = delete;
@@ -158,11 +193,16 @@ public:
 	ESecurityProcessRegisterResult RegisterSelectedProcessById(const FSecurityProcessInstanceKey& ExpectedKey) noexcept;
 
 	/**
-	 * @brief Remove the exiting process instance from the registry if present.
-	 * @param Process Borrowed process object from the exit callback.
-	 * @pre IRQL <= APC_LEVEL.
+	 * @brief Evaluate process creation or handle access, or remove state on process exit.
+	 * @param View Borrowed data for this callback operation. Handle policies use Recipient as the actor.
+	 * @pre IRQL <= APC_LEVEL. Borrowed objects and strings remain valid for this call.
+	 * @return Detection and access decisions for the callback to apply after evaluation.
 	 */
-	void OnProcessExit(PEPROCESS Process) noexcept;
+	FSecurityExecutionResult Execute(const FSecurityProcessCreateView& View) const noexcept;
+	FSecurityExecutionResult Execute(const FSecurityHandleCreateView& View) const noexcept;
+	FSecurityExecutionResult Execute(const FSecurityHandleDuplicateView& View) const noexcept;
+
+	void Execute(const FSecurityProcessExitView& View) noexcept;
 
 	/**
 	 * @brief Look up a selected process by its PID and creation time.
@@ -183,18 +223,18 @@ public:
 	 * Rules with missing fields or invalid input are skipped.
 	 */
 	template <Argus::Policy::EEventType Event, typename... ValueTypes>
-	NODISCARD FORCEINLINE uint32 Evaluate(ValueTypes... Values) const noexcept
+	NODISCARD FORCEINLINE uint32 FindFirstMatchingDetectionRule(ValueTypes... Values) const noexcept
 	{
-		using namespace Argus::Policy::FastPath;
+		using namespace Argus::Policy::Detection;
 		if (KeGetCurrentIrql() > APC_LEVEL)
 		{
 			return static_cast<uint32>(INDEX_NONE);
 		}
 
 		const FStringView Fields[] = { FStringView{Values}... };
-		return InspectFastPath([&Fields](const FRule& Rule) noexcept
+		return FindFirstMatchingRule([&Fields](const FRule& Rule) noexcept
 		{
-			return EvaluateFastPath<Event>(Rule, Fields) == EEvaluateResult::Match;
+			return EvaluateDetectionRule<Event>(Rule, Fields) == EEvaluateResult::Match;
 		});
 	}
 
@@ -206,9 +246,9 @@ public:
 	 * @return Index of the first accepted rule, or uint32(INDEX_NONE) if none is accepted.
 	 */
 	template <typename InspectorType>
-	NODISCARD FORCEINLINE uint32 InspectFastPath(InspectorType&& Inspector) const noexcept
+	NODISCARD FORCEINLINE uint32 FindFirstMatchingRule(InspectorType&& Inspector) const noexcept
 	{
-		const auto Rules = InlineRules.GetRules();
+		const auto Rules = BuiltInDetectionRules.GetRules();
 		for (uint32 RuleIndex = 0; RuleIndex < Rules.Num(); ++RuleIndex)
 		{
 			const bool bMatch = ::Invoke(Inspector, Rules[RuleIndex]);
@@ -221,9 +261,16 @@ public:
 		return static_cast<uint32>(INDEX_NONE);
 	}
 
+	NODISCARD static NTSTATUS ShouldAllowProcessAccess(PEPROCESS HandleOwner, PEPROCESS TargetProcess);
+
 private:
+	FSecurityExecutionResult EvaluateHandle(const FSecurityHandleView& View) const noexcept;
+	FSecurityExecutionResult EvaluateProcessRules(PEPROCESS Actor, PEPROCESS Target,
+		Argus::Policy::EProcessPolicyFlags ActorAction, Argus::Policy::EProcessPolicyFlags TargetAction) const noexcept;
+
 	FSecurityLogQueue LogQueue;
 	FSecurityProcessRegistry ProcessRegistry;
+	FSecurityProcessRules ProcessRules;
 
 	/**
 	 * @brief Select access policies applicable to a subject and target.
@@ -242,5 +289,18 @@ private:
 	 */
 	FSecurityDecision EvaluateSelectedRules(const FSecurityRelationView& Relation, const FSelectedSecurityPolicies& Selection) noexcept;
 
-	Argus::Policy::FastPath::FInlineRules InlineRules;
+	Argus::Policy::Detection::FBuiltInDetectionRules BuiltInDetectionRules;
+
+private:
+	/**
+	 * @brief Remove specified rights from existing handles owned by HandleOwner that refer to other processes.
+	 * @param HandleOwner Process that owns the handles.
+	 * @param InOptTargetProcess Target process, or nullptr for any other process.
+	 * @param RightsToRemove Rights to clear if granted. Rights absent from a handle are ignored.
+	 * @return NTSTATUS indicating whether the update succeeded. The caller must check the result.
+	 * @warning This operation modifies private Windows kernel structures whose layout can vary by OS build.
+	 * The update can fail. Restrict calls to the authorized policy-enforcement path on validated builds.
+	 */
+	NODISCARD NTSTATUS WIntlReduceTargetProcessMasksImpl(PEPROCESS HandleOwner, PEPROCESS InOptTargetProcess, ACCESS_MASK RightsToRemove);
+
 };

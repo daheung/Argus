@@ -54,6 +54,9 @@ namespace Argus::DeviceControl
 		= CTL_CODE(FILE_DEVICE_UNKNOWN, 0x822, METHOD_OUT_DIRECT, FILE_READ_ACCESS);
 
 
+	inline constexpr uint32 IoctlCodeRegisterProcessRule
+		= CTL_CODE(FILE_DEVICE_UNKNOWN, 0x815, METHOD_BUFFERED, FILE_WRITE_ACCESS);
+
 	inline constexpr uint32 IoctlCodeRegisterRule
 		= CTL_CODE(FILE_DEVICE_UNKNOWN, 0x830, METHOD_BUFFERED, FILE_WRITE_ACCESS);
 }

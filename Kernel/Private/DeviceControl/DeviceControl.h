@@ -7,6 +7,10 @@ class FDriverContext;
 namespace Driver
 {
 	NTSTATUS ArgusDeviceControl(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+#if defined(DEBUG)
+	_IRQL_requires_(PASSIVE_LEVEL)
+	NTSTATUS PrintDebugAgentSnapshot(PEPROCESS Process);
+#endif
 }
 
 NTSTATUS DeviceControlGetProcessNotify(FDriverContext* Context, PDEVICE_OBJECT DeviceObject, PIRP Irp);

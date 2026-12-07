@@ -1,6 +1,6 @@
 #include "Kernel/Private/Protection/Rule.h"
 
-namespace Argus::Policy::FastPath
+namespace Argus::Policy::Detection
 {
     template <size_t N>
     static constexpr FStringView Literal(const WIDECHAR (&Value)[N]) noexcept
@@ -37,7 +37,7 @@ namespace Argus::Policy::FastPath
         { decltype(FRule::Id)::FromLiteral(L"74db3488-fd28-480a-95aa-b7af626de068"), EEventType::ProcessCreate, Sigma0002Predicates, Sigma0002Condition, 1 },
     };
 
-    TStaticArrayView<FRule> FInlineRules::GetRules() const noexcept
+    TStaticArrayView<FRule> FBuiltInDetectionRules::GetRules() const noexcept
     {
         return BuiltInRules;
     }
