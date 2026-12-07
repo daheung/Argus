@@ -1154,6 +1154,7 @@ const int32 Capacity = Source.Max();   // 0
 - [`TIndexSequence`](#tindexsequence) — 정수 인덱스 팩을 타입으로 묶어 함수 템플릿에서 전개합니다.
 - [`TMakeIndexSequence`](#tmakeindexsequence) — `0`부터 `N-1`까지의 `TIndexSequence`를 생성하는 별칭입니다.
 - [`TFunctionTraits`](#tfunctiontraits) — 일반 함수 포인터 및 `noexcept` 함수 포인터에서 반환 타입, 인자 목록, 개수, 위치별 타입을 얻습니다.
+- [`TIsConstexprInvocable`](#tisconstexprinvocable) — 지정한 함수와 인자로 `Invoke(Fn, Args...)`를 상수식에서 평가할 수 있는지 검사합니다.
 
 ### TTypeList
 
@@ -1281,6 +1282,30 @@ using Inputs = FOnCompleteTraits::ArgumentsTypes;   // TTypeList<>
 Argus의 `TGraphNodeBuilder`는 `ArgumentCount`로 입력 인덱스 목록을 만들고, 각 위치의 `ArgumentType<Index>`에서 참조와 최상위 `const` `volatile` 한정자를 제거한 뒤 입력 핀의 타입을 결정합니다. 예를 들어 `uint32&` 매개변수의 핀 타입을 조회할 때는 `uint32`를 사용합니다. 함수 시그니처는 그대로 보존되므로 참조를 제거하는 시점은 핀을 만드는 코드에서 선택할 수 있습니다. [그래프 노드 빌더](../../../Kernel/Private/PolicyInterpreter/Graph/GraphNode.h) · [TRemoveCVReference](#tremovecvreference)
 
 출력 핀에는 `ReturnType`을 사용합니다. 위의 `FOnCompleteTraits`처럼 반환 타입이 `void`인 함수도 특성 조회는 가능하지만, 값을 출력해야 하는 이 빌더는 `static_assert`로 해당 함수를 제외합니다.
+
+[선언 헤더](../../../Core/Public/Templates/TypeTraits.h) · [TypeTraits 목록](#목차)
+
+### TIsConstexprInvocable
+
+`TIsConstexprInvocable<Fn, Args...>`
+
+`Fn`에는 함수 포인터를, `Args...`에는 호출에 사용할 컴파일 시점 값을 전달합니다. `Invoke(Fn, Args...)`가 유효하고 상수식에서 평가될 수 있으면 `::Value`가 `true`입니다. `::IsConstexpr`도 같은 값을 제공합니다.
+
+아래 예제에서 `DoubleValue(3)`는 `Invoke`를 통해서도 컴파일 시점에 평가됩니다. 일반 함수를 전달하거나 호출에 필요한 인자를 생략하면 `false`입니다. [Invoke 구현](../../../Core/Public/Templates/Invoke.h)
+
+#### 사용 예
+
+```cpp
+#include "Core/Public/Templates/TypeTraits.h"
+
+constexpr int32 DoubleValue(int32 Value) { return Value * 2; }
+int32 RuntimeDouble(int32 Value) { return Value * 2; }
+
+Invoke(&DoubleValue, 3); // 6
+TIsConstexprInvocable<&DoubleValue  , 3>::Value;   // true
+TIsConstexprInvocable<&RuntimeDouble, 3>::Value;   // false
+TIsConstexprInvocable<&DoubleValue>::IsConstexpr;  // false, 필수 인자가 누락되었습니다.
+```
 
 [선언 헤더](../../../Core/Public/Templates/TypeTraits.h) · [TypeTraits 목록](#목차)
 

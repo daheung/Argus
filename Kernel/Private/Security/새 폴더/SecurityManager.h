@@ -293,11 +293,19 @@ private:
 
 private:
 	/**
-	 * @brief Remove specified rights from existing handles owned by HandleOwner that refer to other processes.
-	 * @param HandleOwner Process that owns the handles.
-	 * @param InOptTargetProcess Target process, or nullptr for any other process.
-	 * @param RightsToRemove Rights to clear if granted. Rights absent from a handle are ignored.
-	 * @return NTSTATUS indicating whether the update succeeded. The caller must check the result.
+	 * @brief Clear selected access rights on existing process handles matching the owner and target.
+	 * @param HandleOwner Process whose handle table to scan, or nullptr to scan the owners collected
+	 *        from a system process snapshot. Collection skips unresolved PIDs and creation-time mismatches.
+	 * @param InOptTargetProcess Process the handle must refer to, or nullptr for any other process.
+	 * @param RightsToRemove Access bits to clear from each matching handle's granted rights.
+	 * @pre At least one process argument must be supplied. A null HandleOwner requires PASSIVE_LEVEL.
+	 * @details Skips handles identified as kernel handles, handles to the owner itself, and
+	 *          owner-target pairs exempted by ShouldAllowProcessAccess.
+	 * @return STATUS_INVALID_PARAMETER if both process arguments are null, or the initialization
+	 *         error if the owner list cannot be prepared. Once scanning begins, returns the first
+	 *         enumeration or reduction failure across owners, or STATUS_SUCCESS if none occurs
+	 *         (including when no handle matches). Remaining owners are scanned after a failure,
+	 *         and earlier access reductions remain in effect.
 	 * @warning This operation modifies private Windows kernel structures whose layout can vary by OS build.
 	 * The update can fail. Restrict calls to the authorized policy-enforcement path on validated builds.
 	 */

@@ -1,4 +1,5 @@
 #include <Windows.h>
+#include <TlHelp32.h>
 #include <ShlObj.h>
 #include <TraceLoggingProvider.h>
 
@@ -10,7 +11,6 @@
 #include "Core/Public/DeviceControl/Protocols/FltGetIrpOperationProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterProcessRuleProtocol.h"
-#include <string_view>
 #include "Core/Public/DeviceControl/Protocols/ThreadNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterRuleProtocol.h"
 #include "Agent/Private/Rules.h"
@@ -64,7 +64,7 @@ namespace
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 5;
-	constexpr uint32 AgentPatchVersion = 6;
+	constexpr uint32 AgentPatchVersion = 9;
 	constexpr WCHAR ProtectedExecutableName[] = L"maruexe.local.exe";
 	constexpr WCHAR AgentServiceName[] = L"ArgusAgent";
 	std::atomic<HANDLE> GStopEvent{ nullptr };
@@ -141,7 +141,6 @@ namespace
 	}
 
 	using Argus::DeviceControl::FRegisterProcessRule;
-	using Argus::DeviceControl::FProcessSelector;
 	using Argus::DeviceControl::EProcessSelector;
 	using Argus::DeviceControl::ERegisterProcessStatus;
 
@@ -164,39 +163,6 @@ namespace
 		return true;
 	}
 
-	bool ParseDecimal(std::wstring_view Text, uint64 Limit, uint64& Value)
-	{
-		Value = 0;
-		for (wchar_t C : Text)
-		{
-			if (C < L'0' || C > L'9') return false;
-			const auto Digit = static_cast<uint64>(C - L'0');
-			if (Value > (Limit - Digit) / 10) return false;
-			Value = Value * 10 + Digit;
-		}
-		return !Text.empty();
-	}
-
-	bool ParseSelector(std::wstring_view Text, FProcessSelector& Out)
-	{
-		if (Text == L"any") { Out = {}; return true; }
-		const auto At = Text.find(L'@');
-		uint64 Pid, Created;
-		if (At == Text.npos || !ParseDecimal(Text.substr(0, At), UINT32_MAX, Pid) ||
-			!ParseDecimal(Text.substr(At + 1), INT64_MAX, Created)) return false;
-		Out = {EProcessSelector::Instance, static_cast<uint32>(Pid), static_cast<int64>(Created)};
-		return Argus::DeviceControl::IsValidSelector(Out);
-	}
-
-	bool ParseProcessRule(wchar_t* Args[], FRegisterProcessRule& Request)
-	{
-		uint64 Flags;
-		if (!ParseSelector(Args[0], Request.Actor) || !ParseSelector(Args[1], Request.Target) ||
-			!ParseDecimal(Args[2], UINT32_MAX, Flags)) return false;
-		Request.Flags = static_cast<Argus::Policy::EProcessPolicyFlags>(Flags);
-		return Argus::DeviceControl::IsValidProcessRule(Request);
-	}
-
 	ERegisterProtectedResult RegisterProtectedProcess(HANDLE Device, uint32 ProcessId, int64 CreatedAt)
 	{
 		using F = Argus::Policy::EProcessPolicyFlags;
@@ -210,6 +176,64 @@ namespace
 		if (Status == ERegisterProcessStatus::AlreadyRegistered) return ERegisterProtectedResult::AlreadyRegistered;
 		Log(stderr, 0, "ERROR", "process.register_failed", "pid=%u status=%u", ProcessId, static_cast<uint32>(Status));
 		return ERegisterProtectedResult::Failed;
+	}
+
+	void RegisterAndTrackProtectedProcess(HANDLE Device, FProtectedProcessMap& Processes,
+		uint32 Pid, int64 CreatedAt, uint32 ParentPid)
+	{
+		const auto Result = RegisterProtectedProcess(Device, Pid, CreatedAt);
+		if (Result == ERegisterProtectedResult::Failed)
+			return;
+		Processes.insert_or_assign(Pid, FTrackedProtectedProcess{CreatedAt, ParentPid});
+		if (Result == ERegisterProtectedResult::Registered)
+			Log(stdout, 0, "INFO", "process.register", "role=protected pid=%u parent=%u image=\"%ls\"", Pid, ParentPid, ProtectedExecutableName);
+	}
+
+	void RegisterRunningProtectedProcesses(HANDLE Device, FProtectedProcessMap& Processes)
+	{
+		HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+		if (Snapshot == INVALID_HANDLE_VALUE)
+		{
+			Log(stderr, 0, "WARN", "process.snapshot_failed", "win32=%lu", GetLastError());
+			return;
+		}
+		PROCESSENTRY32W Entry{};
+		Entry.dwSize = sizeof(Entry);
+		BOOL HasEntry = Process32FirstW(Snapshot, &Entry);
+		while (HasEntry)
+		{
+			if (CompareStringOrdinal(Entry.szExeFile, -1, ProtectedExecutableName, -1, TRUE) == CSTR_EQUAL)
+			{
+				HANDLE Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Entry.th32ProcessID);
+				if (Process)
+				{
+					std::wstring Path(32768, L'\0');
+					DWORD Length = static_cast<DWORD>(Path.size());
+					FILETIME Created{}, Exited{}, Kernel{}, User{};
+					if (QueryFullProcessImageNameW(Process, 0, Path.data(), &Length) &&
+						GetProcessTimes(Process, &Created, &Exited, &Kernel, &User))
+					{
+						const WCHAR* Slash = std::wcsrchr(Path.c_str(), L'\\');
+						if (CompareStringOrdinal(Slash ? Slash + 1 : Path.c_str(), -1, ProtectedExecutableName, -1, TRUE) == CSTR_EQUAL)
+						{
+							const int64 CreatedAt = static_cast<int64>((static_cast<uint64>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime);
+							RegisterAndTrackProtectedProcess(Device, Processes, Entry.th32ProcessID, CreatedAt,
+								Entry.th32ParentProcessID);
+						}
+					}
+					else
+						Log(stderr, 0, "WARN", "process.snapshot_query_failed", "pid=%lu win32=%lu", Entry.th32ProcessID, GetLastError());
+					CloseHandle(Process);
+				}
+				else
+					Log(stderr, 0, "WARN", "process.snapshot_open_failed", "pid=%lu win32=%lu", Entry.th32ProcessID, GetLastError());
+			}
+			HasEntry = Process32NextW(Snapshot, &Entry);
+		}
+		const DWORD Error = GetLastError();
+		CloseHandle(Snapshot);
+		if (Error != ERROR_NO_MORE_FILES)
+			Log(stderr, 0, "WARN", "process.snapshot_failed", "win32=%lu", Error);
 	}
 
 	std::string FormatTime(int64 TimeTicks)
@@ -1204,7 +1228,8 @@ namespace
 			const auto It = ProtectedProcesses.find(Record.ProcessId);
 			if (It != ProtectedProcesses.end())
 			{
-				if (Record.CreatedAt != 0 && Record.CreatedAt != It->second.CreatedAt)
+				if ((Record.CreatedAt != 0 && Record.CreatedAt != It->second.CreatedAt) ||
+					(Record.ExitedAt != 0 && Record.ExitedAt < It->second.CreatedAt))
 				{
 					break;
 				}
@@ -1325,7 +1350,7 @@ static bool LoadAndRegisterRules(HANDLE Device, const std::wstring& Path, bool E
 	return true;
 }
 
-static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr, const FRegisterProcessRule* ProcessRule = nullptr)
+static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 {
 	FAgentTraceRegistration TraceRegistration;
 	uint64 FltRequestId = 0;
@@ -1353,23 +1378,6 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr, co
 	}
 
 	Log(stdout, 0, "INFO", "process.register", "role=agent pid=%lu", GetCurrentProcessId());
-	if (ProcessRule)
-	{
-		ERegisterProcessStatus Status{};
-		if (!SendProcessRule(Device, *ProcessRule, Status))
-		{
-			CloseHandle(Device);
-			return 1;
-		}
-		Log(stdout, 0, "INFO", "process.rule_registration", "actor_pid=%u target_pid=%u flags=%u status=%u",
-			ProcessRule->Actor.ProcessId, ProcessRule->Target.ProcessId, static_cast<uint32>(ProcessRule->Flags),
-			static_cast<uint32>(Status));
-		if (Status != ERegisterProcessStatus::Success && Status != ERegisterProcessStatus::AlreadyRegistered)
-		{
-			CloseHandle(Device);
-			return 1;
-		}
-	}
 	const std::wstring Path = RulePath == nullptr ? DefaultRulePath() : *RulePath;
 	const bool RulesInstalled = LoadAndRegisterRules(Device, Path, RulePath != nullptr);
 	if (!RulesInstalled && RulePath != nullptr)
@@ -1407,6 +1415,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr, co
 	static_assert(ObjectBufferBytes <= MAXDWORD, "Object operation IOCTL output size must fit in DWORD");
 	std::vector<uint8> ObjectBuffer(ObjectBufferBytes);
 	FProtectedProcessMap ProtectedProcesses;
+	RegisterRunningProtectedProcesses(Device, ProtectedProcesses);
 	uint64 LastProcessDropCount = 0;
 	bool bHasProcessDropCount = false;
 	uint64 LastRegistryDropCount = 0;
@@ -1467,18 +1476,8 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr, co
 					Log(stdout, Record.CreatedAt, "AUDIT", "process.detect",
 						"role=protected pid=%u parent=%u image=\"%s\"",
 						Record.ProcessId, Record.ParentProcessId, Image.c_str());
-					const ERegisterProtectedResult Result = RegisterProtectedProcess(Device, Record.ProcessId, Record.CreatedAt);
-					if (Result != ERegisterProtectedResult::Failed)
-					{
-						ProtectedProcesses.insert_or_assign(Record.ProcessId,
-							FTrackedProtectedProcess{ Record.CreatedAt, Record.ParentProcessId });
-						if (Result == ERegisterProtectedResult::Registered)
-						{
-							Log(stdout, 0, "INFO", "process.register",
-								"role=protected pid=%u parent=%u image=\"%s\"",
-								Record.ProcessId, Record.ParentProcessId, Image.c_str());
-						}
-					}
+					RegisterAndTrackProtectedProcess(Device, ProtectedProcesses, Record.ProcessId,
+						Record.CreatedAt, Record.ParentProcessId);
 				}
 			}
 			if (!bHasProcessDropCount)
@@ -1913,7 +1912,7 @@ static DWORD WINAPI HandleServiceControl(DWORD Control, DWORD, void*, void*)
 	return Control == SERVICE_CONTROL_INTERROGATE ? NO_ERROR : ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-static void WINAPI ServiceMain(DWORD Argc, LPWSTR* Argv)
+static void WINAPI ServiceMain(DWORD Argc, LPWSTR*)
 {
 	GServiceStatusHandle = RegisterServiceCtrlHandlerExW(AgentServiceName, HandleServiceControl, nullptr);
 	if (GServiceStatusHandle == nullptr)
@@ -1938,14 +1937,11 @@ static void WINAPI ServiceMain(DWORD Argc, LPWSTR* Argv)
 	}
 	GStopEvent.store(StopEvent);
 
-	FRegisterProcessRule Request{};
 	int Result = 1;
 	if (Argc <= 1)
 		Result = RunAgent(StopEvent);
-	else if (Argc == 5 && std::wcscmp(Argv[1], L"--process-rule") == 0 && ParseProcessRule(Argv + 2, Request))
-		Result = RunAgent(StopEvent, nullptr, &Request);
 	else
-		Log(stderr, 0, "ERROR", "service.invalid_arguments", "expected --process-rule <actor> <target> <flags>");
+		Log(stderr, 0, "ERROR", "service.invalid_arguments", "unexpected service start arguments");
 	if (Result == 0)
 	{
 		ReportServiceStatus(SERVICE_STOP_PENDING);
@@ -1983,19 +1979,9 @@ int wmain(int Argc, wchar_t* Argv[])
 		SetConsoleOutputCP(CP_UTF8);
 		return RunAgent(nullptr, &Path);
 	}
-	if (Argc == 5 && std::wcscmp(Argv[1], L"--process-rule") == 0)
-	{
-		FRegisterProcessRule Request{};
-		if (!ParseProcessRule(Argv + 2, Request))
-		{
-			std::fprintf(stderr, "Invalid process rule: use any or PID@CreatedAt and a decimal flag mask.\n");
-			return 1;
-		}
-		return RunAgent(nullptr, nullptr, &Request);
-	}
 	if (Argc != 1)
 	{
-		std::fprintf(stderr, "Usage: ArgusAgent.exe [--service | --sigma <path> | --validate-sigma <path> | --process-rule <actor> <target> <flags>]\n");
+		std::fprintf(stderr, "Usage: ArgusAgent.exe [--service | --sigma <path> | --validate-sigma <path>]\n");
 		return 1;
 	}
 	SetConsoleOutputCP(CP_UTF8);

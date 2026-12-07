@@ -46,6 +46,7 @@
 #include "Core/Public/Templates/RemoveReference.h"
 #include "Core/Public/Templates/RemovePointer.h"
 #include "Core/Public/Templates/Conditional.h"
+#include "Core/Public/Templates/Invoke.h"
 #include "Core/Public/Templates/Template.h"
 
 

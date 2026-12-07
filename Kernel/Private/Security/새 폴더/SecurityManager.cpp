@@ -13,22 +13,120 @@ namespace
 		return { HandleToULong(PsGetProcessId(Process)),
 			PsGetProcessCreateTimeQuadPart(Process) };
 	}
+
+	/**
+	 * @brief Takes a system process snapshot and appends referenced processes whose PID and creation time match.
+	 * @pre Call at PASSIVE_LEVEL.
+	 * @param[in,out] OwnerProcesses Receives one reference per appended entry. On every return path,
+	 *        the caller must call ObDereferenceObject once for each entry added by this call.
+	 * @details Skips PID 0 and continues if PsLookupProcessByProcessId fails for an individual PID.
+	 *          If the creation time differs, releases the lookup reference and skips that entry.
+	 *          A reference keeps the process object valid even if the process exits.
+	 * @return STATUS_SUCCESS when traversal completes, including when all entries are skipped.
+	 *         Returns STATUS_INVALID_DEVICE_STATE for the wrong IRQL, STATUS_INSUFFICIENT_RESOURCES
+	 *         on allocation or append failure, STATUS_DATA_ERROR for invalid snapshot bounds,
+	 *         or the status of a failed snapshot query. Entries already appended remain in the array.
+	 */
+	NODISCARD NTSTATUS CollectReferencedProcesses(TPageArray<PEPROCESS>& OwnerProcesses) noexcept
+	{
+		if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+		{
+			return STATUS_INVALID_DEVICE_STATE;
+		}
+
+		const ULONG ProcessHeaderSize = FIELD_OFFSET(SYSTEM_PROCESS_INFORMATION, Threads);
+
+		constexpr ULONG PoolTag = 'pSgA';
+		ULONG BufferSize = PAGE_SIZE * 4;
+		ULONG Used = 0;
+		PUCHAR Buffer;
+		for (;;)
+		{
+			Buffer = static_cast<PUCHAR>(ExAllocatePool2(POOL_FLAG_PAGED, BufferSize, PoolTag));
+			if (!Buffer)
+			{
+				return STATUS_INSUFFICIENT_RESOURCES;
+			}
+
+			const NTSTATUS Status = ZwQuerySystemInformation(SystemProcessInformation, Buffer, BufferSize, &Used);
+			if (NT_SUCCESS(Status))
+			{
+				break;
+			}
+
+			ExFreePoolWithTag(Buffer, PoolTag);
+			if ((Status != STATUS_INFO_LENGTH_MISMATCH && Status != STATUS_BUFFER_TOO_SMALL) || Used <= BufferSize)
+			{
+				return Status;
+			}
+			BufferSize = Used;
+		}
+
+		NTSTATUS Status = STATUS_SUCCESS;
+		ULONG Offset = 0;
+		for (;;)
+		{
+			if (Used > BufferSize || Used - Offset < ProcessHeaderSize)
+			{
+				Status = STATUS_DATA_ERROR;
+				break;
+			}
+
+			const auto* Entry = reinterpret_cast<PSYSTEM_PROCESS_INFORMATION>(Buffer + Offset);
+			PEPROCESS Owner = nullptr;
+			if (Entry->UniqueProcessId &&
+				NT_SUCCESS(PsLookupProcessByProcessId(Entry->UniqueProcessId, &Owner)))
+			{
+				// A PID may have been reused since the snapshot was taken.
+				if (PsGetProcessCreateTimeQuadPart(Owner) != Entry->CreateTime.QuadPart)
+				{
+					ObDereferenceObject(Owner);
+				}
+				else if (OwnerProcesses.Push(Owner) == INDEX_NONE)
+				{
+					ObDereferenceObject(Owner);
+					Status = STATUS_INSUFFICIENT_RESOURCES;
+					break;
+				}
+			}
+
+			if (Entry->NextEntryOffset == 0)
+			{
+				break;
+			}
+			if (Entry->NextEntryOffset < ProcessHeaderSize || Entry->NextEntryOffset > Used - Offset)
+			{
+				Status = STATUS_DATA_ERROR;
+				break;
+			}
+			Offset += Entry->NextEntryOffset;
+		}
+		ExFreePoolWithTag(Buffer, PoolTag);
+		return Status;
+	}
 }
 
 bool FSecurityManager::RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Argus::Policy::EProcessPolicyFlags Flags, bool& AlreadyRegistered) noexcept
 {
-	// TODO: After publishing the rule, revoke disallowed rights on existing handles that match its actor and target.
-	using EFlags = Argus::Policy::EProcessPolicyFlags;
-	if ((static_cast<uint32>(Flags) & static_cast<uint32>(EFlags::ActorReduceProcessHandleRights)) != 0)
+	if (!ProcessRules.Register(Actor, Target, Flags, AlreadyRegistered))
 	{
-		constexpr ACCESS_MASK RemoveMask = 
-			Argus::WIntl::ProcessTerminate		|	// Terminate the target process.
-			Argus::WIntl::ProcessCreateThread	|	// Create a thread in the target process.
-			Argus::WIntl::ProcessVMOperation	|	// Change the target process's address space.
-			Argus::WIntl::ProcessVMWrite		|	// Write to the target process's memory.
-			Argus::WIntl::ProcessDupHandle		|	// Duplicate handles to or from the target process.
-			Argus::WIntl::ProcessCreateProcess	|	// Use the target process as a new process's parent.
-			Argus::WIntl::ProcessSuspendResume;		// Suspend or resume the target process.
+		return false;
+	}
+
+	using EFlags = Argus::Policy::EProcessPolicyFlags;
+	const uint32 RuleFlags = static_cast<uint32>(Flags);
+	ACCESS_MASK RemoveMask = 0;
+	if (Target && (RuleFlags & static_cast<uint32>(EFlags::TargetReduceProcessHandleRights)))
+	{
+		RemoveMask |= Argus::WIntl::TargetProcessRemoveMask;
+	}
+	if (Actor && (RuleFlags & static_cast<uint32>(EFlags::ActorReduceProcessHandleRights)))
+	{
+		RemoveMask |= Argus::WIntl::ActorProcessRemoveMask;
+	}
+
+	if (RemoveMask != 0)
+	{
 
 		NTSTATUS RemoveSuccess = WIntlReduceTargetProcessMasksImpl(Actor, Target, RemoveMask);
 		if (!NT_SUCCESS(RemoveSuccess))
@@ -41,7 +139,7 @@ bool FSecurityManager::RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Ar
 		}
 	}
 
-	return ProcessRules.Register(Actor, Target, Flags, AlreadyRegistered);
+	return true;
 }
 
 ESecurityProcessRegisterResult FSecurityManager::RegisterSelectedProcess(
@@ -182,12 +280,13 @@ FSecurityExecutionResult FSecurityManager::EvaluateProcessRules(PEPROCESS Actor,
 
 NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS HandleOwner, PEPROCESS InOptTargetProcess, ACCESS_MASK RightsToRemove)
 {
-	if (!HandleOwner)
+	const bool bIsInvalidParamenter = HandleOwner == nullptr && InOptTargetProcess == nullptr;
+	if (bIsInvalidParamenter)
 	{
 		return STATUS_INVALID_PARAMETER;
 	}
 
-	struct FReducer
+	struct FAccessReducer
 	{
 		static FORCEINLINE PVOID GetObjectHeader(const FWIntlDynamic& WInltDynamic, PHANDLE_TABLE_ENTRY HandleTableEntry)
 		{
@@ -219,7 +318,7 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 				return false;
 			}
 
-			POBJECT_HEADER ObjectHeader = static_cast<POBJECT_HEADER>(FReducer::GetObjectHeader(WIntlDynamic, LocalHandleTableEntry));
+			POBJECT_HEADER ObjectHeader = static_cast<POBJECT_HEADER>(FAccessReducer::GetObjectHeader(WIntlDynamic, LocalHandleTableEntry));
 			if (ObjectHeader == nullptr)
 			{
 				UpdateStatus = STATUS_NOT_SUPPORTED;
@@ -235,8 +334,14 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 			{
 				const bool bIsTargetItself = Object == LocalOwner;
 				const bool bIsSpecifiedTargetMismatch = LocalTargetProcess != nullptr && Object != LocalTargetProcess;
-				if (bIsTargetItself || bIsSpecifiedTargetMismatch ||
-					NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(LocalOwner, static_cast<PEPROCESS>(Object))))
+				if (bIsTargetItself || bIsSpecifiedTargetMismatch)
+				{
+					// Keep iteration.
+					return false;
+				}
+
+				const bool bShouldAllow = NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(LocalOwner, static_cast<PEPROCESS>(Object)));
+				if (bShouldAllow)
 				{
 					// Keep iteration.
 					return false;
@@ -256,19 +361,73 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 	};
 
 	FWIntlDynamic& WIntlDynamic = GDriverContext->GetWIntlDynamic();
-	NTSTATUS UpdateStatus = STATUS_SUCCESS;
-	NTSTATUS ReduceSuccess = WIntlDynamic.EnumerateProcessHandles(HandleOwner, FReducer::InvokeReduce, WIntlDynamic, HandleOwner, InOptTargetProcess, RightsToRemove, UpdateStatus);
-	if (!NT_SUCCESS(ReduceSuccess))
+	NTSTATUS UpdateStatus = STATUS_INSUFFICIENT_RESOURCES;
+	
+	TPageArray<PEPROCESS> OwnerProcesses;
+	EContainerStatus OwnerProcessInitStatus = EContainerStatus::AllocationFailed;
+	if (HandleOwner == nullptr)
 	{
-		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "handle.reduction_failed",
-			"reason=enumeration_failed status=0x%08lX rights_to_remove=0x%lX\n",
-			static_cast<ULONG>(ReduceSuccess), RightsToRemove);
-		return ReduceSuccess;
+		UpdateStatus = CollectReferencedProcesses(OwnerProcesses);
+		if (NT_SUCCESS(UpdateStatus))
+		{
+			OwnerProcessInitStatus = EContainerStatus::Success;
+		}
+	}
+	else
+	{
+		OwnerProcessInitStatus = OwnerProcesses.InitializeFromCopy(&HandleOwner, 1);
+		if (OwnerProcessInitStatus == EContainerStatus::Success)
+		{
+			UpdateStatus = STATUS_SUCCESS;
+			ObReferenceObject(HandleOwner);
+		}
 	}
 
-	Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "handle.enumeration_succeeded",
-		"status=0x%08lX update_status=0x%08lX rights_to_remove=0x%lX\n",
-		static_cast<ULONG>(ReduceSuccess), static_cast<ULONG>(UpdateStatus), RightsToRemove);
+	if (OwnerProcessInitStatus != EContainerStatus::Success)
+	{
+		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "handle.reduction_failed",
+			"reason=owner_list_init_failed owner_pid=%lu target_pid=%lu collected_owners=%ld status=0x%08lX\n",
+			HandleOwner ? HandleToULong(PsGetProcessId(HandleOwner)) : 0UL,
+			InOptTargetProcess ? HandleToULong(PsGetProcessId(InOptTargetProcess)) : 0UL,
+			static_cast<LONG>(OwnerProcesses.Num()), static_cast<ULONG>(UpdateStatus));
+		for (int32 Index = 0; Index < OwnerProcesses.Num(); ++Index)
+		{
+			ObDereferenceObject(OwnerProcesses[Index]);
+		}
+
+		return UpdateStatus;
+	}
+
+	for (auto Iter = OwnerProcesses.Begin(); Iter != OwnerProcesses.End(); ++Iter)
+	{
+		// The system handle table contains kernel handles, enumerated as table-relative values.
+		if (*Iter == PsInitialSystemProcess)
+			continue;
+		NTSTATUS OwnerStatus = STATUS_SUCCESS;
+		const NTSTATUS EnumStatus = WIntlDynamic.EnumerateProcessHandles(*Iter, FAccessReducer::InvokeReduce, WIntlDynamic, *Iter, InOptTargetProcess, RightsToRemove, OwnerStatus);
+		if (!NT_SUCCESS(EnumStatus))
+		{
+			OwnerStatus = EnumStatus;
+			Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "handle.reduction_failed",
+				"reason=enumeration_failed owner_pid=%lu status=0x%08lX rights_to_remove=0x%lX\n",
+				HandleToULong(PsGetProcessId(*Iter)), static_cast<ULONG>(EnumStatus), RightsToRemove);
+		}
+		if (NT_SUCCESS(UpdateStatus) && !NT_SUCCESS(OwnerStatus))
+		{
+			UpdateStatus = OwnerStatus;
+		}
+	}
+
+	if (NT_SUCCESS(UpdateStatus))
+	{
+		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "handle.enumeration_succeeded",
+			"status=0x%08lX rights_to_remove=0x%lX\n", static_cast<ULONG>(UpdateStatus), RightsToRemove);
+	}
+
+	for (int32 Index = 0; Index < OwnerProcesses.Num(); ++Index)
+	{
+		ObDereferenceObject(OwnerProcesses[Index]);
+	}
 
 	return UpdateStatus;
 }
@@ -294,10 +453,6 @@ NODISCARD NTSTATUS FSecurityManager::ShouldAllowProcessAccess(PEPROCESS HandleOw
 		return STATUS_ACCESS_DENIED;
 	}
 
-	Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "handle.reduction_skipped",
-		"owner_image=\"%.15s\" owner_pid=%lu target_image=\"%.15s\" target_pid=%lu\n",
-		reinterpret_cast<const char*>(PsGetProcessImageFileName(HandleOwner)), HandleToULong(PsGetProcessId(HandleOwner)),
-		reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)), HandleToULong(PsGetProcessId(TargetProcess)));
 	return STATUS_SUCCESS;
 }
 

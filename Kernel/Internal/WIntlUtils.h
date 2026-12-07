@@ -22,6 +22,17 @@ namespace Argus::WIntl
 	constexpr ACCESS_MASK ProcessSetInformation  = 0x0200;
 	constexpr ACCESS_MASK ProcessSuspendResume	 = 0x0800;
 
+	constexpr ACCESS_MASK TargetProcessRemoveMask = 
+		ProcessTerminate	| 
+		ProcessCreateThread | 
+		ProcessVMOperation	|
+		ProcessVMWrite		| 
+		ProcessDupHandle	| 
+		ProcessCreateProcess;
+	constexpr ACCESS_MASK ActorProcessRemoveMask = 
+		TargetProcessRemoveMask | 
+		ProcessSuspendResume;
+
 	constexpr ACCESS_MASK ThreadTerminate			  = 0x0001;
 	constexpr ACCESS_MASK ThreadSuspendResume		  = 0x0002;
 	constexpr ACCESS_MASK ThreadSetContext			  = 0x0010;

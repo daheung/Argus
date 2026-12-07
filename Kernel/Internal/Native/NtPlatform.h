@@ -39,6 +39,8 @@ extern "C" BOOLEAN NTAPI ExEnumHandleTable(
     _Out_opt_ PHANDLE Handle
 );
 
+extern "C" VOID FASTCALL ExfUnblockPushLock(PEX_PUSH_LOCK PushLock, PVOID CurrentWaitBlock);
+
 // --
 
 extern "C" NTSTATUS NTAPI PsAcquireProcessExitSynchronization(

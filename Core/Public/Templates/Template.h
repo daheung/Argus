@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Public/Templates/Invoke.h"
 #include "Core/Public/Templates/TypeTraits.h"
 
 namespace Core::Templates
@@ -12,32 +13,6 @@ namespace Core::Templates
 			Value = TOr<TIsEnum<T>, TIsPointer<T>, TIsArithmetic<T>>::Value
 		};
 	};
-}
-
-template <typename T>
-constexpr T&& Forward(typename TRemoveReference<T>::Type& Obj) noexcept
-{
-	return static_cast<T&&>(Obj);
-}
-
-template <typename T>
-constexpr T&& Forward(typename TRemoveReference<T>::Type&& Obj) noexcept
-{
-	return static_cast<T&&>(Obj);
-}
-
-template <typename FuncType, typename ...ArgsType>
-FORCEINLINE auto Invoke(FuncType&& Func, ArgsType&&... Args)
--> decltype(Forward<FuncType>(Func)(Forward<ArgsType>(Args)...))
-{
-	return Forward<FuncType>(Func)(Forward<ArgsType>(Args)...);
-}
-
-template <typename FuncType, typename ObjectType, typename... ArgsType>
-FORCEINLINE auto Invoke(FuncType&& Func, ObjectType&& Object, ArgsType&&... Args)
--> decltype(Object.*Forward<FuncType>(Func)(Forward<ArgsType>(Args)...))
-{
-	return Object.*Forward<FuncType>(Func)(Forward<ArgsType>(Args)...);
 }
 
 template <typename T>

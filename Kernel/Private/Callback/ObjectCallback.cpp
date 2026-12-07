@@ -58,6 +58,35 @@ namespace
 		}
 	}
 
+	using Argus::WIntl::TargetProcessRemoveMask;
+	using Argus::WIntl::ActorProcessRemoveMask;
+	constexpr ACCESS_MASK TargetThreadRemoveMask =
+		Argus::WIntl::ThreadTerminate				|	// Terminate the target thread.
+		Argus::WIntl::ThreadSuspendResume			|	// Suspend or resume the target thread.
+		Argus::WIntl::ThreadSetContext				|	// Change the target thread's execution context.
+		Argus::WIntl::ThreadSetInformation			|	// Change the target thread's information.
+		Argus::WIntl::ThreadSetThreadToken			|	// Set the target thread's impersonation token.
+		Argus::WIntl::ThreadImpersonate				|	// Use the target thread's security context for impersonation.
+		Argus::WIntl::ThreadDirectImpersonation		|	// Allow the target server thread to impersonate a client directly.
+		Argus::WIntl::ThreadSetLimitedInformation;		// Change limited information about the target thread.
+
+	bool ShouldSkipReduction(PEPROCESS HandleOwner, PEPROCESS TargetProcess,
+		OB_PRE_OPERATION_INFORMATION& Information, ACCESS_MASK RemoveMask) noexcept
+	{
+		if (!NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(HandleOwner, TargetProcess)))
+			return false;
+
+		const ACCESS_MASK* DesiredAccess = GetDesiredAccess(Information);
+		if (HandleOwner != TargetProcess && DesiredAccess && (*DesiredAccess & RemoveMask) != 0)
+		{
+			Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "handle.reduction_skipped",
+				"owner_image=\"%.15s\" owner_pid=%lu target_image=\"%.15s\" target_pid=%lu\n",
+				reinterpret_cast<const char*>(PsGetProcessImageFileName(HandleOwner)), HandleToULong(PsGetProcessId(HandleOwner)),
+				reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)), HandleToULong(PsGetProcessId(TargetProcess)));
+		}
+		return true;
+	}
+
 	UCHAR TerminateAccessRemovedContext = 0;
 }
 
@@ -175,10 +204,6 @@ void FObjectCallback::FPreOperationProcessRules::ApplyRule(
 	OB_PRE_OPERATION_INFORMATION& Information
 ) noexcept 
 {
-	if (NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(HandleOwnerProcess, TargetProcess)))
-	{
-		return;
-	}
 	auto& AgentState = Context.GetAgentState();
 	const bool bIsAgentProcess = AgentState.IsAgentProcess(TargetProcess);
 
@@ -186,6 +211,13 @@ void FObjectCallback::FPreOperationProcessRules::ApplyRule(
 		HandleOwnerProcess, TargetProcess, nullptr);
 	const bool bHasTargetRule = Decision.ReduceTargetRights;
 	const bool bHasActorRule = Decision.HasActorRule;
+	ACCESS_MASK RemoveMask = bIsAgentProcess ? Argus::WIntl::ProcessTerminate : 0;
+	if (bHasTargetRule)
+		RemoveMask |= TargetProcessRemoveMask;
+	if (Decision.ReduceActorRights)
+		RemoveMask |= ActorProcessRemoveMask;
+	if (ShouldSkipReduction(HandleOwnerProcess, TargetProcess, Information, RemoveMask))
+		return;
 
 	// Agent and protected status describe the target process; isolation status describes the handle owner.
 	// For a duplicated handle, the owner is the process receiving that handle.
@@ -297,16 +329,8 @@ void FObjectCallback::FPreOperationProcessRules::ApplyTargetProcessRule(
 	ACCESS_MASK* DesiredAccess = GetDesiredAccess(Information);
 	if (DesiredAccess != nullptr)
 	{
-		constexpr ACCESS_MASK RemoveMask = 
-			Argus::WIntl::ProcessTerminate		|	// Terminate the target process.
-			Argus::WIntl::ProcessCreateThread	|	// Create a thread in the target process.
-			Argus::WIntl::ProcessVMOperation	|	// Change the target process's address space.
-			Argus::WIntl::ProcessVMWrite		|	// Write to the target process's memory.
-			Argus::WIntl::ProcessDupHandle		|	// Duplicate handles to or from the target process.
-			Argus::WIntl::ProcessCreateProcess;		// Use the target process as a new process's parent.
-
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
-		*DesiredAccess &= ~RemoveMask;
+		*DesiredAccess &= ~TargetProcessRemoveMask;
 		const ACCESS_MASK RemovedMask = BeforeMask & ~*DesiredAccess;
 		if (RemovedMask != 0)
 		{
@@ -343,17 +367,8 @@ void FObjectCallback::FPreOperationProcessRules::ApplyActorProcessRule(
 	if (DesiredAccess != nullptr)
 	{
 		CORE_UNREFERENCED_PARAMETER(Context);
-		constexpr ACCESS_MASK RemoveMask = 
-			Argus::WIntl::ProcessTerminate		|	// Terminate the target process.
-			Argus::WIntl::ProcessCreateThread	|	// Create a thread in the target process.
-			Argus::WIntl::ProcessVMOperation	|	// Change the target process's address space.
-			Argus::WIntl::ProcessVMWrite		|	// Write to the target process's memory.
-			Argus::WIntl::ProcessDupHandle		|	// Duplicate handles to or from the target process.
-			Argus::WIntl::ProcessCreateProcess	|	// Use the target process as a new process's parent.
-			Argus::WIntl::ProcessSuspendResume;		// Suspend or resume the target process.
-
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
-		*DesiredAccess &= ~RemoveMask;
+		*DesiredAccess &= ~ActorProcessRemoveMask;
 		const ACCESS_MASK RemovedMask = BeforeMask & ~*DesiredAccess;
 		if (RemovedMask != 0)
 		{
@@ -382,7 +397,7 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 ) noexcept
 {
 	PEPROCESS TargetProcess = IoThreadToProcess(TargetThread);
-	if (TargetProcess == nullptr || NT_SUCCESS(FSecurityManager::ShouldAllowProcessAccess(HandleOwnerProcess, TargetProcess)))
+	if (TargetProcess == nullptr)
 	{
 		return;
 	}
@@ -394,6 +409,8 @@ void FObjectCallback::FPreOperationThreadRules::ApplyRule(
 		HandleOwnerProcess, TargetProcess, TargetThread);
 	const bool bHasTargetRule = Decision.ReduceTargetRights;
 	const bool bHasActorRule = Decision.HasActorRule;
+	if (ShouldSkipReduction(HandleOwnerProcess, TargetProcess, Information, bHasTargetRule ? TargetThreadRemoveMask : 0))
+		return;
 
 	// Agent and protected status describe the target process; isolation status describes the handle owner.
 	// For a duplicated handle, the owner is the process receiving that handle.
@@ -468,18 +485,8 @@ void FObjectCallback::FPreOperationThreadRules::ApplyTargetThreadRule(
 	ACCESS_MASK* DesiredAccess = GetDesiredAccess(Information);
 	if (DesiredAccess != nullptr)
 	{
-		constexpr ACCESS_MASK RemoveMask =
-			Argus::WIntl::ThreadTerminate				|	// Terminate the target thread.
-			Argus::WIntl::ThreadSuspendResume			|	// Suspend or resume the target thread.
-			Argus::WIntl::ThreadSetContext				|	// Change the target thread's execution context.
-			Argus::WIntl::ThreadSetInformation			|	// Change the target thread's information.
-			Argus::WIntl::ThreadSetThreadToken			|	// Set the target thread's impersonation token.
-			Argus::WIntl::ThreadImpersonate				|	// Use the target thread's security context for impersonation.
-			Argus::WIntl::ThreadDirectImpersonation		|	// Allow the target server thread to impersonate a client directly.
-			Argus::WIntl::ThreadSetLimitedInformation;		// Change limited information about the target thread.
-
 		const ACCESS_MASK BeforeMask = *DesiredAccess;
-		*DesiredAccess &= ~RemoveMask;
+		*DesiredAccess &= ~TargetThreadRemoveMask;
 		const ACCESS_MASK RemovedMask = BeforeMask & ~*DesiredAccess;
 		if (RemovedMask != 0)
 		{

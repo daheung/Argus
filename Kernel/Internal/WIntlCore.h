@@ -77,6 +77,13 @@ public:
     template <typename CallbackType, typename... ArgsType>
     NTSTATUS EnumerateProcessHandles(PEPROCESS InProcess, CallbackType&& Callback, ArgsType&&... Args) noexcept
     {
+        if (DynamicDataDescriptor.EpObjectTable == FWIntlDynamicDataDescriptor::UnsupportedField ||
+            DynamicDataDescriptor.HtHandleContentionEvent == FWIntlDynamicDataDescriptor::UnsupportedField ||
+            DynamicDataDescriptor.ObDecodeShift == FWIntlDynamicDataDescriptor::UnsupportedField)
+        {
+            return STATUS_NOT_SUPPORTED;
+        }
+
         PHANDLE_TABLE HandleTable = nullptr;
         NTSTATUS Status = this->ReferenceProcessHandleTableFrom(InProcess, &HandleTable);
         if (!NT_SUCCESS(Status))
@@ -86,7 +93,18 @@ public:
 
         auto VisitHandle = [&](PHANDLE_TABLE InHandleTable, PHANDLE_TABLE_ENTRY InOutHandleTableEntry, HANDLE InHandle) -> BOOLEAN
         {
-            return ::Invoke(Callback, InOutHandleTableEntry, InHandleTable, InHandle, Args...);
+            const BOOLEAN Stop = ::Invoke(Callback, InOutHandleTableEntry, InHandleTable, InHandle, Args...);
+
+            // ExEnumHandleTable passes a locked entry, including on the final callback.
+            InterlockedExchangeAdd64(reinterpret_cast<volatile LONG64*>(&InOutHandleTableEntry->Value), 1);
+            
+            auto* ContentionEvent = static_cast<PEX_PUSH_LOCK>(Add2Ptr(InHandleTable, DynamicDataDescriptor.HtHandleContentionEvent));
+            if (*reinterpret_cast<volatile ULONG_PTR*>(ContentionEvent))
+            {
+                ExfUnblockPushLock(ContentionEvent, nullptr);
+            }
+
+            return Stop;
         };
 
         PEX_ENUM_HANDLE_CALLBACK EnumCallback = [](PHANDLE_TABLE Table, PHANDLE_TABLE_ENTRY Entry, HANDLE Handle, PVOID Context) -> BOOLEAN
