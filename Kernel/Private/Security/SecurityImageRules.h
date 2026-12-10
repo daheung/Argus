@@ -17,8 +17,10 @@
  * FSecurityImageRules takes one process object reference for the entry. Updating
  * the same key retains that reference. Removal or store destruction releases it.
  *
- * Evaluate reads registered entries under the shared lock and returns decision flags by value.
- * Copying the rule or Actor pointer acquires no process reference.
+ * ForEach holds the store's shared lock while its predicate runs. The predicate
+ * may borrow the entry and its Actor for synchronous calls within that scope.
+ * Copying the rule or Actor pointer acquires no reference. A consumer that needs
+ * the process after the predicate returns must hold an independent reference.
  *
  * @note The reference keeps the EPROCESS object allocated. The process may still
  * exit, and individual image views may be unmapped during the object's lifetime.
@@ -101,6 +103,7 @@ struct TIsTriviallyRelocatable<FSecurityImageRule>
 
 class FSecurityImageRules
 {
+public:
     using FLock = TKrnlContainerLock<EContainerLockType::Wait>;
 
 public:
@@ -113,14 +116,40 @@ public:
     FSecurityImageRules(const FSecurityImageRules&) = delete;
     FSecurityImageRules& operator=(const FSecurityImageRules&) = delete;
 
+    FORCEINLINE const FSecurityImageRule& operator[](int32 Index) const noexcept
+    {
+        CORE_CHECK(Index < Rules.Num());
+        return this->Rules[Index];
+    }
+
 public:
     // Register or update the policy for this actor, scope, and path.
     bool Register(FSecurityImageRule&& Rule) noexcept;
     bool Remove(PEPROCESS Actor, ESecurityImageMatchScope Scope, FStringView Image) noexcept;
     void RemoveForProcess(PEPROCESS Process) noexcept;
 
-    // Aggregate all matching rules under one shared lock at IRQL <= APC_LEVEL.
-    NODISCARD FSecurityExecutionResult Evaluate(PEPROCESS Process, FStringView ImagePath, const IMAGE_INFO* ImageInfo) const noexcept;
+    // Visit enabled rules under the shared lock at IRQL <= APC_LEVEL.
+    // Return true to stop. Do not re-enter or retain borrowed entries.
+    template <typename Predicate>
+    bool ForEach(Predicate&& Pred) const noexcept
+    {
+        FLock::FReadGuard Guard(Lock);
+        for (int32 Index = 0; Index < Rules.Num(); ++Index)
+        {
+            const auto& Rule = Rules[Index];
+            if (::Invoke(Pred, Rule, Index))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+public:
+    NODISCARD FORCEINLINE const FLock& GetLock() const noexcept
+    {
+        return this->Lock;
+    }
 
 private:
     int32 FindIndex(PEPROCESS Actor, ESecurityImageMatchScope Scope, FStringView Image) const noexcept;

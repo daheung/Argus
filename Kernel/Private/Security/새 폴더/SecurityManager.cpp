@@ -218,9 +218,43 @@ FSecurityExecutionResult FSecurityManager::Execute(const FSecurityProcessCreateV
 	return EvaluateProcessRules(View.Initiator.Object, View.Child.Object, EFlags::ActorBlockChildProcessCreation, EFlags::None);
 }
 
-FSecurityExecutionResult FSecurityManager::Execute(const FSecurityImageCreateView& View) const noexcept
+FSecurityExecutionResult FSecurityManager::Execute(const FSecurityImageCreateView& View) noexcept
 {
-	return ImageRules.Evaluate(View.Actor.Object, FStringView(View.ImagePath), View.ImageInfo);
+	const FStringView ImagePath(View.ImagePath);
+	FSecurityExecutionResult Result{};
+
+	ImageRules.ForEach([&](const FSecurityImageRule& Rule, uint32 Index)
+	{
+		if (Rule.Match(View.Actor.Object, ImagePath))
+		{
+			Result.HasImageRule = true;
+			Result.HasActorRule |= Rule.Actor != nullptr;
+			if (View.ImageInfo && !Argus::Security::VerifyImageTrustSet(*View.ImageInfo, Rule))
+			{
+				Result.DetectionRuleIndex = Index;
+				Result.NeedsImageContentVerification |= Rule.bVerifyContentsIfUntrusted;
+			}
+		}
+		return false;
+	});
+
+	// WARNING: ForEach has released the read lock. A concurrent removal can make the
+	// saved index refer to a different rule or put it outside the array (TOCTOU).
+	if (Result.DetectionRuleIndex != INDEX_NONE)
+	{
+		const FSecurityImageRule& Rule = this->ImageRules[Result.DetectionRuleIndex];
+		// WARNING: A concurrent removal or reallocation can invalidate Rule during this call.
+		// Deferred APC work can also outlive the callback's Process and FileObject references;
+		// the saved ImageBase may identify a different mapping by then.
+		NTSTATUS Status = this->ApplyImageProtections(View.Actor.Object, View, Rule);
+		if (!NT_SUCCESS(Status))
+		{
+			// Failed Log
+			Result.BlockCreation = false;
+		}
+	}
+
+	return Result;
 }
 
 void FSecurityManager::Execute(const FSecurityProcessExitView& View) noexcept

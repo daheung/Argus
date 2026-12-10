@@ -15,6 +15,17 @@ enum class ESecurityTargetKind : uint8
 	File,
 };
 
+struct FSecurityExecutionResult
+{
+	uint32 DetectionRuleIndex = static_cast<uint32>(INDEX_NONE);
+	bool HasActorRule = false;
+	bool BlockCreation = false;
+	bool ReduceActorRights = false;
+	bool ReduceTargetRights = false;
+	bool HasImageRule = false;
+	bool NeedsImageContentVerification = false;
+};
+
 struct FSecurityProcessView
 {
 	// Object is borrowed for this evaluation only. PID alone is not an identity.
@@ -214,7 +225,7 @@ public:
 	 * With image metadata, BlockCreation reports a policy denial and takes precedence over
 	 * NeedsImageContentVerification. Without metadata only the match flags are populated.
 	 */
-	FSecurityExecutionResult Execute(const FSecurityImageCreateView& View) const noexcept;
+	FSecurityExecutionResult Execute(const FSecurityImageCreateView& View) noexcept;
 
 	/**
 	 * @brief Evaluate access restrictions when a process or thread handle is opened.

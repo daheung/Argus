@@ -56,29 +56,6 @@ FSecurityImageRules::~FSecurityImageRules() noexcept
     }
 }
 
-FSecurityExecutionResult FSecurityImageRules::Evaluate(PEPROCESS Process, FStringView ImagePath, const IMAGE_INFO* ImageInfo) const noexcept
-{
-    FSecurityExecutionResult Result{};
-    FLock::FReadGuard Guard(Lock);
-    for (int32 Index = 0; Index < Rules.Num(); ++Index)
-    {
-        const auto& Rule = Rules[Index];
-        if (!Rule.Match(Process, ImagePath))
-            continue;
-
-        Result.HasImageRule = true;
-        Result.HasActorRule |= Rule.Actor != nullptr;
-        if (ImageInfo && !Argus::Security::VerifyImageTrustSet(*ImageInfo, Rule))
-        {
-            Result.BlockCreation |= !Rule.bVerifyContentsIfUntrusted;
-            Result.NeedsImageContentVerification |= Rule.bVerifyContentsIfUntrusted;
-        }
-    }
-    if (Result.BlockCreation)
-        Result.NeedsImageContentVerification = false;
-    return Result;
-}
-
 int32 FSecurityImageRules::FindIndex(PEPROCESS Actor, ESecurityImageMatchScope Scope, FStringView Image) const noexcept
 {
     return Rules.FindIndexByPredicate([&](const FSecurityImageRule& Rule) {
