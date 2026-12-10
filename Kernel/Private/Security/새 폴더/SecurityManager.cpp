@@ -1,6 +1,7 @@
 #include "Kernel/Private/Security/새 폴더/SecurityManager.h"
 #include "Kernel/Private/DriverContext.h"
 #include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Containers/KrnlMemory.h"
 
 namespace
 {
@@ -104,6 +105,8 @@ namespace
 		ExFreePoolWithTag(Buffer, PoolTag);
 		return Status;
 	}
+	
+
 }
 
 bool FSecurityManager::RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Argus::Policy::EProcessPolicyFlags Flags, bool& AlreadyRegistered) noexcept
@@ -215,12 +218,51 @@ FSecurityExecutionResult FSecurityManager::Execute(const FSecurityProcessCreateV
 	return EvaluateProcessRules(View.Initiator.Object, View.Child.Object, EFlags::ActorBlockChildProcessCreation, EFlags::None);
 }
 
+FSecurityExecutionResult FSecurityManager::Execute(const FSecurityImageCreateView& View) noexcept
+{
+	const FStringView ImagePath(View.ImagePath);
+	FSecurityExecutionResult Result{};
+	ImageRules.ForEach([&](const FSecurityImageRule& Rule, uint32 Index)
+	{
+		if (Rule.Match(View.Actor.Object, ImagePath))
+		{
+			Result.HasImageRule = true;
+			Result.HasActorRule |= Rule.Actor != nullptr;
+			if (View.ImageInfo && !Argus::Security::VerifyImageTrustSet(*View.ImageInfo, Rule))
+			{
+				Result.DetectionRuleIndex = Index;
+				Result.NeedsImageContentVerification |= Rule.bVerifyContentsIfUntrusted;
+			}
+		}
+		return false;
+	});
+
+	// WARNING: ForEach has released the read lock. A concurrent removal can make the
+	// saved index refer to a different rule or put it outside the array (TOCTOU).
+	if (Result.DetectionRuleIndex != INDEX_NONE)
+	{
+		const FSecurityImageRule& Rule = this->ImageRules[Result.DetectionRuleIndex];
+		// WARNING: A concurrent removal or reallocation can invalidate Rule during this call.
+		// Deferred APC work can also outlive the callback's Process and FileObject references;
+		// the saved ImageBase may identify a different mapping by then.
+		NTSTATUS Status = this->ApplyImageProtections(View.Actor.Object, View, Rule);
+		if (!NT_SUCCESS(Status))
+		{
+			// Failed Log
+			Result.BlockCreation = false;
+		}
+	}
+
+	return Result;
+}
+
 void FSecurityManager::Execute(const FSecurityProcessExitView& View) noexcept
 {
 	if (View.Exiting.Object)
 	{
 		ProcessRules.Remove(View.Exiting.Object);
-		ProcessRegistry.Remove({View.Exiting.ProcessId, View.Exiting.CreatedAt});
+		ImageRules.RemoveForProcess(View.Exiting.Object);
+		ProcessRegistry.Remove({ View.Exiting.ProcessId, View.Exiting.CreatedAt });
 	}
 }
 
@@ -402,7 +444,10 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 	{
 		// The system handle table contains kernel handles, enumerated as table-relative values.
 		if (*Iter == PsInitialSystemProcess)
+		{
 			continue;
+		}
+
 		NTSTATUS OwnerStatus = STATUS_SUCCESS;
 		const NTSTATUS EnumStatus = WIntlDynamic.EnumerateProcessHandles(*Iter, FAccessReducer::InvokeReduce, WIntlDynamic, *Iter, InOptTargetProcess, RightsToRemove, OwnerStatus);
 		if (!NT_SUCCESS(EnumStatus))
@@ -430,6 +475,200 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 	}
 
 	return UpdateStatus;
+}
+
+NODISCARD NTSTATUS FSecurityManager::ApplyImageProtections(PEPROCESS Process, const FSecurityImageCreateView& ImageView, const FSecurityImageRule& Rule) noexcept
+{
+	const bool bIsInvalidRule = Rule.Actor == nullptr && Rule.Image.IsEmpty();
+	const bool bIsInvalidParameter = !Process || Process != ImageView.Actor.Object || !ImageView.ImageInfo;
+	if (bIsInvalidParameter || bIsInvalidRule)
+	{
+		return STATUS_INVALID_PARAMETER;
+	}
+
+	if (!Rule.Match(Process, FStringView{ ImageView.ImagePath }))
+	{
+		return STATUS_FAIL_CHECK;
+	}
+
+	// Check image verifiy
+	bool bIsTrustImage = false;
+	if (ImageView.ImageInfo != nullptr)
+	{
+		bIsTrustImage = Argus::Security::VerifyImageTrustSet(*ImageView.ImageInfo, Rule);
+	}
+	
+	if (!bIsTrustImage)
+	{
+		NTSTATUS ProtStatus = STATUS_FAIL_CHECK;
+		if (KeAreAllApcsDisabled())
+		{
+			// WARNING: The queued APC borrows Process and FileObject and may outlive the callback.
+			// Even if both objects remain alive, ImageBase can refer to a different view by delivery.
+			ProtStatus = ApplyImageProtectionsImplWhenApcsDisabled(Process, ImageView.ImageInfo->ImageBase, ImageView.FileObject, Rule.bVerifyContentsIfUntrusted);
+		}
+		else
+		{
+			ProtStatus = ApplyImageProtectionsImpl(Process, ImageView.ImageInfo->ImageBase, ImageView.FileObject, Rule.bVerifyContentsIfUntrusted);
+		}
+
+		if (!NT_SUCCESS(ProtStatus))
+		{
+			// Log
+			return ProtStatus;
+		}
+	}
+	
+	return STATUS_SUCCESS;
+}
+
+NODISCARD NTSTATUS FSecurityManager::ApplyImageProtectionsImpl(PEPROCESS Process, PVOID ImageBase, PFILE_OBJECT FileObject, bool bVerifyContentsIfUntrusted)
+{
+	CORE_UNREFERENCED_PARAMETER(bVerifyContentsIfUntrusted);
+	CORE_UNREFERENCED_PARAMETER(FileObject);
+
+	//bool bShouldUnmapImage = false;
+
+	//const bool bCanWrite = FileObject->WriteAccess;
+	//if (bCanWrite)
+	//{
+	//	bShouldUnmapImage = true;
+	//}
+
+	//const bool bCanWriteFromTransaction = IoGetTransactionParameterBlock(FileObject);
+	//if (bCanWriteFromTransaction)
+	//{
+	//	bShouldUnmapImage = true;
+	//}
+
+	//const bool bCanWriteFromOtherSection = !FileObject->SectionObjectPointer || MmDoesFileHaveUserWritableReferences(FileObject->SectionObjectPointer);
+	//if (bCanWriteFromOtherSection)
+	//{
+	//	bShouldUnmapImage = true;
+	//}
+
+	//if (!bShouldUnmapImage)
+	//{
+
+	//}
+
+	KAPC_STATE ApcState{};
+
+	bool bAttachToTarget = (Process != PsGetCurrentProcess());
+	if (bAttachToTarget)
+	{
+		KeStackAttachProcess(Process, &ApcState);
+	}
+
+	NTSTATUS Status = ZwUnmapViewOfSection(ZwCurrentProcess(), ImageBase);
+
+	if (bAttachToTarget)
+	{
+		KeUnstackDetachProcess(&ApcState);
+	}
+
+	if (NT_SUCCESS(Status))
+	{
+		// TODO: Minifilter에서 추가 차단 정책 등록
+	}
+	else 
+	{
+		// Failed Log
+		return Status;
+	}
+
+	return STATUS_SUCCESS;
+}
+
+NODISCARD NTSTATUS FSecurityManager::ApplyImageProtectionsImplWhenApcsDisabled(PEPROCESS Process, PVOID ImageBase, PFILE_OBJECT FileObject, bool bVerifyContentsIfUntrusted)
+{
+	CORE_UNREFERENCED_PARAMETER(bVerifyContentsIfUntrusted);
+	CORE_ASSERT(GDriverContext != nullptr);
+
+	struct FImageProtectionApcContext
+	{
+		KAPC Apc;
+		PEPROCESS Process;
+		PVOID ImageBase;
+		PFILE_OBJECT FileObject;
+		bool bVerifyContentsIfUntrusted;
+	} *NormalContext;
+
+	NormalContext = static_cast<FImageProtectionApcContext*>(FKrnlMemory::Malloc(POOL_FLAG_NON_PAGED, sizeof(FImageProtectionApcContext), 'cpAK'));
+	if (NormalContext == nullptr)
+	{
+		return STATUS_INSUFFICIENT_RESOURCES;
+	}
+	
+	NormalContext->Process	  = Process;
+	NormalContext->ImageBase  = ImageBase;
+	NormalContext->FileObject = FileObject;
+	NormalContext->bVerifyContentsIfUntrusted = bVerifyContentsIfUntrusted;
+
+	auto ApcKernelRoutine = [](PRKAPC Apc, PKNORMAL_ROUTINE* NormalRoutine, PVOID* NormalContext, PVOID* SystemArgument1, PVOID* SystemArgument2) -> void
+	{
+		CORE_UNREFERENCED_PARAMETER(Apc);
+		CORE_UNREFERENCED_PARAMETER(NormalRoutine);
+		CORE_UNREFERENCED_PARAMETER(NormalContext);
+		CORE_UNREFERENCED_PARAMETER(SystemArgument1);
+		CORE_UNREFERENCED_PARAMETER(SystemArgument2);
+	};
+
+	auto ApcNormalRoutine = [](PVOID NormalContext, PVOID SystemArgument1, PVOID SystemArgument2) -> void
+	{
+		CORE_UNREFERENCED_PARAMETER(SystemArgument1);
+		CORE_UNREFERENCED_PARAMETER(SystemArgument2);
+
+		CORE_CHECK(GDriverContext != nullptr);
+		CORE_CHECK(NormalContext != nullptr);
+
+		FImageProtectionApcContext* Context = static_cast<FImageProtectionApcContext*>(NormalContext);
+		
+		auto& This = GDriverContext->GetSecurityManager();
+		NTSTATUS Status = This.ApplyImageProtectionsImpl(Context->Process, Context->ImageBase, Context->FileObject, Context->bVerifyContentsIfUntrusted);
+		if (!NT_SUCCESS(Status))
+		{
+			// Failed Log
+		}
+
+		FKrnlMemory::Free(Context);
+	};
+
+	auto ApcRundownRoutineFunc = [](PKAPC Apc) -> void
+	{
+		static_assert(FIELD_OFFSET(FImageProtectionApcContext, Apc) == 0, "Apc must be the first member of FImageProtectionApcContext to ensure safe memory deallocation.");
+		FKrnlMemory::Free(Apc);
+	};
+
+	KeInitializeApc(&NormalContext->Apc, KeGetCurrentThread(), OriginalApcEnvironment, ApcKernelRoutine, ApcRundownRoutineFunc, ApcNormalRoutine, KernelMode, NormalContext);
+
+	bool bInsertSucceed = KeInsertQueueApc(&NormalContext->Apc, nullptr, nullptr, IO_NO_INCREMENT);
+	if (!bInsertSucceed)
+	{
+		// TODO: Failed Log
+		FKrnlMemory::Free(NormalContext);
+		return STATUS_INTERNAL_ERROR;
+	}
+
+	return STATUS_PENDING;
+}
+
+NODISCARD NTSTATUS FSecurityManager::ShouldAllowProcess(PEPROCESS Process)
+{
+	if (Process == nullptr)
+	{
+		return STATUS_INVALID_PARAMETER;
+	}
+
+	auto CallerProtection = PsGetProcessProtection(Process);
+	
+	const bool bIsCallerProtected = CallerProtection.Type == PsProtectedTypeProtected;
+	if (!bIsCallerProtected)
+	{
+		return STATUS_ACCESS_DENIED;
+	}
+
+	return STATUS_SUCCESS;
 }
 
 NODISCARD NTSTATUS FSecurityManager::ShouldAllowProcessAccess(PEPROCESS HandleOwner, PEPROCESS TargetProcess)

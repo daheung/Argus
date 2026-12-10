@@ -6,6 +6,7 @@
 #include "Kernel/Private/Security/새 폴더/SecurityStorageTypes.h"
 #include "Kernel/Private/Security/새 폴더/SecurityLogQueue.h"
 #include "Kernel/Private/Security/새 폴더/SecurityProcessRegistry.h"
+#include "Kernel/Private/Security/SecurityImageRules.h"
 
 enum class ESecurityTargetKind : uint8
 {
@@ -21,6 +22,8 @@ struct FSecurityExecutionResult
 	bool BlockCreation = false;
 	bool ReduceActorRights = false;
 	bool ReduceTargetRights = false;
+	bool HasImageRule = false;
+	bool NeedsImageContentVerification = false;
 };
 
 struct FSecurityProcessView
@@ -30,10 +33,15 @@ struct FSecurityProcessView
 	uint32 ProcessId = 0;
 	int64 CreatedAt = 0;
 
-	static FSecurityProcessView FromObject(PEPROCESS Process) noexcept
+public:
+	FORCEINLINE static FSecurityProcessView FromObject(PEPROCESS Process) noexcept
 	{
-		if (!Process) return {};
-		return {Process, HandleToULong(PsGetProcessId(Process)), PsGetProcessCreateTimeQuadPart(Process)};
+		if (!Process)
+		{
+			return {};
+		}
+
+		return { Process, HandleToULong(PsGetProcessId(Process)), PsGetProcessCreateTimeQuadPart(Process) };
 	}
 };
 
@@ -49,6 +57,15 @@ struct FSecurityProcessCreateView
 struct FSecurityProcessExitView
 {
 	FSecurityProcessView Exiting{};
+};
+
+struct FSecurityImageCreateView
+{
+	// Actor is the process receiving the mapping. Pointers are borrowed for Execute.
+	FSecurityProcessView Actor{};
+	PCUNICODE_STRING ImagePath = nullptr;
+	const IMAGE_INFO* ImageInfo = nullptr;
+	PFILE_OBJECT FileObject = nullptr; // Optional extended image information.
 };
 
 struct FSecurityHandleView
@@ -105,10 +122,6 @@ struct FSecurityDecision
 	FSecurityRuleReference Rules[MaxRecordedSecurityRules]{};
 };
 
-struct FPreparedSecurityPolicySnapshot;
-struct FSecurityRelationView;
-struct FSelectedSecurityPolicies;
-
 class FSecurityManager
 {
 public:
@@ -120,10 +133,18 @@ public:
 		: LogQueue(PoolTag)
 		, ProcessRegistry(PoolTag)
 		, ProcessRules(PoolTag)
+		, ImageRules(PoolTag)
 	{
 	}
 
-	const FSecurityProcessRules& GetProcessRules() const noexcept { return ProcessRules; }
+	FSecurityManager(const FSecurityManager&) = delete;
+	FSecurityManager& operator=(const FSecurityManager&) = delete;
+
+public:
+	NODISCARD FORCEINLINE const FSecurityProcessRules& GetProcessRules() const noexcept 
+	{ 
+		return ProcessRules; 
+	}
 
 	/**
 	 * @brief Publish a process rule keyed by the ordered actor and target.
@@ -136,9 +157,12 @@ public:
 	 */
 	bool RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Argus::Policy::EProcessPolicyFlags Flags, bool& AlreadyRegistered) noexcept;
 
-	FSecurityManager(const FSecurityManager&) = delete;
-	FSecurityManager& operator=(const FSecurityManager&) = delete;
+	bool RegisterImageRule(FSecurityImageRule&& Rule) noexcept
+	{
+		return ImageRules.Register(MoveTemp(Rule));
+	}
 
+	
 public:
 	/**
 	 * @brief Allocate the security log queue slots during driver startup.
@@ -155,14 +179,6 @@ public:
 	 * @return A reference to the queue owned by this manager, valid for its lifetime.
 	 */
 	NODISCARD FORCEINLINE FSecurityLogQueue& GetLogQueue() noexcept { return LogQueue; }
-
-	/**
-	 * @brief Publish a prepared generation of access policies.
-	 * @param Snapshot Validated policies to publish together as an immutable snapshot.
-	 * @return The intended contract is an NTSTATUS indicating whether publication succeeded.
-	 * @note Declaration only. A failed commit must preserve the active generation.
-	 */
-	NTSTATUS CommitPolicies(FPreparedSecurityPolicySnapshot&& Snapshot) noexcept;
 
 	/**
 	 * @brief Check whether the event type supports the requested access effect.
@@ -192,16 +208,47 @@ public:
 	 */
 	ESecurityProcessRegisterResult RegisterSelectedProcessById(const FSecurityProcessInstanceKey& ExpectedKey) noexcept;
 
+public:
 	/**
-	 * @brief Evaluate process creation or handle access, or remove state on process exit.
-	 * @param View Borrowed data for this callback operation. Handle policies use Recipient as the actor.
+	 * @brief Check process creation detection rules before evaluating child-creation restrictions.
+	 * @param View Creating process, child, command line, and image path when an exact path is available.
 	 * @pre IRQL <= APC_LEVEL. Borrowed objects and strings remain valid for this call.
-	 * @return Detection and access decisions for the callback to apply after evaluation.
+	 * @return The first matching detection rule index, or the process-rule decision when no detection rule matches.
 	 */
 	FSecurityExecutionResult Execute(const FSecurityProcessCreateView& View) const noexcept;
+
+	/**
+	 * @brief Receive an image mapping notification for the process receiving the image.
+	 * @param View Receiving process, image metadata, and optional image path and file object.
+	 * @pre IRQL <= APC_LEVEL. Callback data remains valid for this call.
+	 * @return HasImageRule reports any match and HasActorRule reports an actor-specific match.
+	 * With image metadata, BlockCreation reports a policy denial and takes precedence over
+	 * NeedsImageContentVerification. Without metadata only the match flags are populated.
+	 */
+	FSecurityExecutionResult Execute(const FSecurityImageCreateView& View) noexcept;
+
+	/**
+	 * @brief Evaluate access restrictions when a process or thread handle is opened.
+	 * @param View Recipient of the new handle and the target process or thread.
+	 * @pre IRQL <= APC_LEVEL. Borrowed objects remain valid for this call.
+	 * @return Matching process-rule flags used by the callback to reduce the new handle's access.
+	 */
 	FSecurityExecutionResult Execute(const FSecurityHandleCreateView& View) const noexcept;
+
+	/**
+	 * @brief Evaluate access restrictions for the destination handle in a duplication request.
+	 * @param View Recipient identifies the policy actor, which may differ from the initiator and source handle owner.
+	 * @pre IRQL <= APC_LEVEL. Borrowed objects remain valid for this call.
+	 * @return Matching process-rule flags used by the callback to reduce the duplicate handle's access.
+	 */
 	FSecurityExecutionResult Execute(const FSecurityHandleDuplicateView& View) const noexcept;
 
+public:
+	/**
+	 * @brief Remove the exiting process's rules and process registry entry.
+	 * @param View Exiting process instance supplied by the process exit callback.
+	 * @pre IRQL <= APC_LEVEL. The process object remains valid for this call.
+	 */
 	void Execute(const FSecurityProcessExitView& View) noexcept;
 
 	/**
@@ -261,6 +308,8 @@ public:
 		return static_cast<uint32>(INDEX_NONE);
 	}
 
+	NODISCARD static NTSTATUS ShouldAllowProcess(PEPROCESS Process);
+
 	NODISCARD static NTSTATUS ShouldAllowProcessAccess(PEPROCESS HandleOwner, PEPROCESS TargetProcess);
 
 private:
@@ -269,25 +318,12 @@ private:
 		Argus::Policy::EProcessPolicyFlags ActorAction, Argus::Policy::EProcessPolicyFlags TargetAction) const noexcept;
 
 	FSecurityLogQueue LogQueue;
+	
 	FSecurityProcessRegistry ProcessRegistry;
+	
 	FSecurityProcessRules ProcessRules;
 
-	/**
-	 * @brief Select access policies applicable to a subject and target.
-	 * @param Relation Subject, target and operation to evaluate.
-	 * @return The policies selected for this relation.
-	 * @note Declaration only.
-	 */
-	FSelectedSecurityPolicies SelectPolicies(const FSecurityRelationView& Relation) noexcept;
-
-	/**
-	 * @brief Combine rule effects from the policies selected for an access request.
-	 * @param Relation Subject, target and operation being evaluated.
-	 * @param Selection Policies selected for this relation.
-	 * @return The access decision for the caller to apply.
-	 * @note Declaration only.
-	 */
-	FSecurityDecision EvaluateSelectedRules(const FSecurityRelationView& Relation, const FSelectedSecurityPolicies& Selection) noexcept;
+	FSecurityImageRules ImageRules;
 
 	Argus::Policy::Detection::FBuiltInDetectionRules BuiltInDetectionRules;
 
@@ -311,4 +347,36 @@ private:
 	 */
 	NODISCARD NTSTATUS WIntlReduceTargetProcessMasksImpl(PEPROCESS HandleOwner, PEPROCESS InOptTargetProcess, ACCESS_MASK RightsToRemove);
 
+private:
+	/**
+	 * @brief Process one new image mapping under the supplied rule. Registering a rule does
+	 * not revisit images already mapped before registration.
+	 * @param Process Live process receiving the mapping. Must equal ImageInfo.Actor.Object.
+	 * @param ImageInfo Borrowed load notification with image metadata and an optional path.
+	 * @param Rule Actor, image scope, trusted signing levels, and content verification option.
+	 *
+	 * A concrete actor selects one process instance. MatchAny covers all new image loads in
+	 * that instance. MatchFileOnly selects the specified file and MatchDirectoryTree selects
+	 * files beneath the directory. A null actor with a file or tree scope matches new loads
+	 * across processes in Execute. A null actor with MatchAny is invalid.
+	 *
+	 * Intended trust policy: a trusted signing level allows the image without a content check.
+	 * TrustNone exempts no signing level. For an untrusted image, deny when
+	 * bVerifyContentsIfUntrusted is false. Otherwise allow a match with the backing file
+	 * (including an unsigned image), deny a confirmed mismatch, and treat an unavailable
+	 * comparison as indeterminate.
+	 *
+	 * @note This implementation requires a concrete matching Rule.Actor even for path rules.
+	 * It does not yet implement the trust and content decision sequence described above.
+	 * @return STATUS_INVALID_PARAMETER for invalid input, STATUS_FAIL_CHECK for an actor or
+	 * scope mismatch, or the resulting operation status. Success alone does not establish
+	 * that the image contents were verified.
+	 */
+	NODISCARD NTSTATUS ApplyImageProtections(PEPROCESS Process, const FSecurityImageCreateView& ImageInfo, const FSecurityImageRule& Rule) noexcept;
+
+	//NODISCARD NTSTATUS ApplyImageProtectionsImpl(TPageArray<PEPROCESS> Processes, PVOID ImageBase, PFILE_OBJECT FileObject);
+	NODISCARD NTSTATUS ApplyImageProtectionsImpl(PEPROCESS Processes, PVOID ImageBase, PFILE_OBJECT FileObject, bool bVerifyContentsIfUntrusted);
+
+	//NODISCARD NTSTATUS ApplyImageProtectionsImplWhenApcsDisabled(TPageArray<PEPROCESS> Processes, PVOID ImageBase, PFILE_OBJECT FileObject);
+	NODISCARD NTSTATUS ApplyImageProtectionsImplWhenApcsDisabled(PEPROCESS Processes, PVOID ImageBase, PFILE_OBJECT FileObject, bool bVerifyContentsIfUntrusted);
 };

@@ -92,13 +92,18 @@ public:
 	}
 
 public:
-	NTSTATUS InitializeContext(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept;
+	NTSTATUS InitializeContext(PDRIVER_OBJECT InDriverObject, PUNICODE_STRING RegistryPath) noexcept;
 
-	NTSTATUS InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept;
+	NTSTATUS InitializeCallbacks(PDRIVER_OBJECT InDriverObject, PUNICODE_STRING RegistryPath) noexcept;
 
 	void ShutdownCallbacks() noexcept;
 
 public:
+	FORCEINLINE PDRIVER_OBJECT GetDriverObject() noexcept
+	{
+		return this->DriverObject;
+	}
+
 	void SetDeviceObject(PDEVICE_OBJECT InDeviceObject) noexcept
 	{
 		this->DeviceObject = InDeviceObject;
@@ -161,6 +166,8 @@ private:
 	/** Legacy registry-rule collection; FSecurityManager will own rules. */
 	DEPRECATED("Legacy registry-rule storage; move rule ownership to FSecurityManager.")
 	FRegistryRules Rules;
+
+	PDRIVER_OBJECT DriverObject;
 
 	/** Control device created at startup and deleted during driver cleanup. */
 	PDEVICE_OBJECT DeviceObject = nullptr;

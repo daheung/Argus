@@ -59,4 +59,7 @@ namespace Argus::DeviceControl
 
 	inline constexpr uint32 IoctlCodeRegisterRule
 		= CTL_CODE(FILE_DEVICE_UNKNOWN, 0x830, METHOD_BUFFERED, FILE_WRITE_ACCESS);
+
+	inline constexpr uint32 IoctlCodeRegisterImageRule
+		= CTL_CODE(FILE_DEVICE_UNKNOWN, 0x816, METHOD_BUFFERED, FILE_WRITE_ACCESS);
 }

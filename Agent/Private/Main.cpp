@@ -11,6 +11,7 @@
 #include "Core/Public/DeviceControl/Protocols/FltGetIrpOperationProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterProcessRuleProtocol.h"
+#include "Core/Public/DeviceControl/Protocols/RegisterImageRuleProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/ThreadNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterRuleProtocol.h"
 #include "Agent/Private/Rules.h"
@@ -64,7 +65,7 @@ namespace
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 5;
-	constexpr uint32 AgentPatchVersion = 9;
+	constexpr uint32 AgentPatchVersion = 10;
 	constexpr WCHAR ProtectedExecutableName[] = L"maruexe.local.exe";
 	constexpr WCHAR AgentServiceName[] = L"ArgusAgent";
 	std::atomic<HANDLE> GStopEvent{ nullptr };
@@ -185,6 +186,18 @@ namespace
 		if (Result == ERegisterProtectedResult::Failed)
 			return;
 		Processes.insert_or_assign(Pid, FTrackedProtectedProcess{CreatedAt, ParentPid});
+		Argus::DeviceControl::FRegisterImageRule ImageRule{};
+		ImageRule.Actor = {EProcessSelector::Instance, Pid, CreatedAt};
+		ImageRule.Scope = ESecurityImageMatchScope::MatchAny;
+		ImageRule.TrustSet = ESecurityImageTrustSet::TrustMicrosoft | ESecurityImageTrustSet::TrustWindows |
+			ESecurityImageTrustSet::TrustWindowsTCB;
+		ImageRule.VerifyContentsIfUntrusted = 1;
+		DWORD BytesReturned = 0;
+		if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeRegisterImageRule,
+			&ImageRule, sizeof(ImageRule), nullptr, 0, &BytesReturned, nullptr))
+		{
+			Log(stderr, 0, "ERROR", "image.rule_register_failed", "pid=%u win32=%lu", Pid, GetLastError());
+		}
 		if (Result == ERegisterProtectedResult::Registered)
 			Log(stdout, 0, "INFO", "process.register", "role=protected pid=%u parent=%u image=\"%ls\"", Pid, ParentPid, ProtectedExecutableName);
 	}

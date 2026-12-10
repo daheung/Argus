@@ -2,7 +2,7 @@
 
 Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 모드 Agent로 구성된 안티치트 프로젝트입니다. 커널에서 프로세스, 스레드, 이미지 로드, 레지스트리, 객체 핸들 및 파일 시스템 이벤트를 처리하고, Agent가 보호 대상을 등록하고 알림을 조회해 기록합니다.
 
-현재 Argus의 프로젝트 버전은 **1.5.9**입니다.
+현재 Argus의 프로젝트 버전은 **1.5.10**입니다.
 
 ## 정책과 규칙 용어
 
@@ -59,7 +59,7 @@ Agent는 시작할 때 이미 실행 중인 `maruexe.local.exe`를 찾고, 이�
    cmake --build --preset release
    ```
 
-   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.5.9-x64.msi`입니다.
+   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.5.10-x64.msi`입니다.
 
 ---
 

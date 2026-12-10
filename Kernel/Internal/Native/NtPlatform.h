@@ -32,6 +32,82 @@ EX_ENUM_HANDLE_CALLBACK(
 );
 typedef EX_ENUM_HANDLE_CALLBACK* PEX_ENUM_HANDLE_CALLBACK;
 
+// --
+
+extern "C" NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(
+    _In_      SYSTEM_INFORMATION_CLASS SystemInformationClass,
+    _Inout_   PVOID                    SystemInformation,
+    _In_      ULONG                    SystemInformationLength,
+    _Out_opt_ PULONG                   ReturnLength
+);
+
+// --
+
+typedef enum _KAPC_ENVIRONMENT
+{
+    OriginalApcEnvironment,
+    AttachedApcEnvironment,
+    CurrentApcEnvironment,
+    InsertApcEnvironment
+} KAPC_ENVIRONMENT, * PKAPC_ENVIRONMENT;
+
+typedef
+_Function_class_(KNORMAL_ROUTINE)
+_IRQL_requires_(PASSIVE_LEVEL)
+_IRQL_requires_same_
+VOID
+NTAPI
+KNORMAL_ROUTINE(
+    _In_opt_ PVOID NormalContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2
+);
+typedef KNORMAL_ROUTINE* PKNORMAL_ROUTINE;
+
+typedef
+_Function_class_(KRUNDOWN_ROUTINE)
+_IRQL_requires_(PASSIVE_LEVEL)
+_IRQL_requires_same_
+VOID
+NTAPI
+KRUNDOWN_ROUTINE(
+    _In_ PRKAPC Apc
+);
+typedef KRUNDOWN_ROUTINE* PKRUNDOWN_ROUTINE;
+
+typedef
+_Function_class_(KKERNEL_ROUTINE)
+_IRQL_requires_(APC_LEVEL)
+_IRQL_requires_same_
+VOID NTAPI KKERNEL_ROUTINE(
+    _In_ PRKAPC Apc,
+    _Inout_ _Deref_pre_maybenull_ PKNORMAL_ROUTINE* NormalRoutine,
+    _Inout_ _Deref_pre_maybenull_ PVOID* NormalContext,
+    _Inout_ _Deref_pre_maybenull_ PVOID* SystemArgument1,
+    _Inout_ _Deref_pre_maybenull_ PVOID* SystemArgument2
+);
+typedef KKERNEL_ROUTINE* PKKERNEL_ROUTINE;
+
+extern "C" VOID NTAPI KeInitializeApc(
+    _Out_ PRKAPC Apc,
+    _In_ PRKTHREAD Thread,
+    _In_ KAPC_ENVIRONMENT Environment,
+    _In_ PKKERNEL_ROUTINE KernelRoutine,
+    _In_opt_ PKRUNDOWN_ROUTINE RundownRoutine,
+    _In_opt_ PKNORMAL_ROUTINE NormalRoutine,
+    _In_ KPROCESSOR_MODE Mode,
+    _In_opt_ PVOID NormalContext
+);
+
+extern "C" BOOLEAN NTAPI KeInsertQueueApc(
+    _Inout_ PRKAPC Apc,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2,
+    _In_ KPRIORITY Increment
+);
+
+// --
+
 extern "C" BOOLEAN NTAPI ExEnumHandleTable(
     _In_ PHANDLE_TABLE HandleTable,
     _In_ PEX_ENUM_HANDLE_CALLBACK EnumHandleProcedure,
@@ -59,12 +135,6 @@ extern "C" NTSYSAPI NTSTATUS NTAPI ZwQueryInformationProcess(
     _Out_opt_ PULONG           ReturnLength
 );
 
-extern "C" NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(
-    _In_      SYSTEM_INFORMATION_CLASS SystemInformationClass,
-    _Inout_   PVOID                    SystemInformation,
-    _In_      ULONG                    SystemInformationLength,
-    _Out_opt_ PULONG                   ReturnLength
-);
 
 // --
 

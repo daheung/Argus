@@ -8,6 +8,7 @@
 #include "Core/Public/DeviceControl/Protocols/ObjectOperationNotifyProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterProcessRuleProtocol.h"
+#include "Core/Public/DeviceControl/Protocols/RegisterImageRuleProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterIsolationProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/FltGetIrpOperationProtocol.h"
 #include "Core/Public/Memory/MemoryUtils.h"
@@ -1420,6 +1421,52 @@ namespace
         return Duplicate ? ERegisterProcessStatus::AlreadyRegistered : ERegisterProcessStatus::AllocationFailed;
     }
 
+    NTSTATUS DeviceControlRegisterImageRule(FDriverContext* Context, PIRP Irp)
+    {
+        if (!Context) return STATUS_DEVICE_NOT_READY;
+        if (!Context->GetAgentState().IsAgentProcess(IoGetRequestorProcess(Irp))) return STATUS_ACCESS_DENIED;
+        const auto Length = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.InputBufferLength;
+        const auto* Request = static_cast<const FRegisterImageRule*>(Irp->AssociatedIrp.SystemBuffer);
+        if (!Request || Length < sizeof(*Request)) return STATUS_INVALID_BUFFER_SIZE;
+        const auto Bytes = Request->ImagePathBytes;
+        if (Bytes != Length - sizeof(*Request) || Bytes > MAXUSHORT || Bytes % sizeof(WCHAR))
+            return STATUS_INVALID_BUFFER_SIZE;
+        if (Request->Version != FRegisterImageRule::CurrentVersion || !IsValidSelector(Request->Actor) ||
+            Request->Reserved || Request->VerifyContentsIfUntrusted > 1 ||
+            (static_cast<uint16>(Request->TrustSet) & ~static_cast<uint16>(ESecurityImageTrustSet::TrustAll)))
+            return STATUS_INVALID_PARAMETER;
+
+        switch (Request->Scope)
+        {
+        case ESecurityImageMatchScope::MatchAny:
+            if (Bytes || Request->Actor.Kind != EProcessSelector::Instance) return STATUS_INVALID_PARAMETER;
+            break;
+        case ESecurityImageMatchScope::MatchFileOnly:
+        case ESecurityImageMatchScope::MatchDirectoryTree:
+            if (!Bytes) return STATUS_INVALID_PARAMETER;
+            break;
+        default:
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        FSecurityImageRule Rule;
+        if (Bytes)
+        {
+            const auto* Path = reinterpret_cast<const WCHAR*>(Request + 1);
+            const int32 Chars = static_cast<int32>(Bytes / sizeof(WCHAR));
+            for (int32 Index = 0; Index < Chars; ++Index)
+                if (!Path[Index]) return STATUS_INVALID_PARAMETER;
+            if (!Rule.Image.InitializeWithLength(Path, Chars)) return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        FProcessRuleEndpoint Actor;
+        if (!Actor.Acquire(Request->Actor)) return STATUS_NOT_FOUND;
+        Rule.Actor = Actor.Process;
+        Rule.ImageScope = Request->Scope;
+        Rule.ImageTrustSet = Request->TrustSet;
+        Rule.bVerifyContentsIfUntrusted = Request->VerifyContentsIfUntrusted != 0;
+        return Context->GetSecurityManager().RegisterImageRule(MoveTemp(Rule)) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     NTSTATUS DeviceControlRegisterProcessRule(FDriverContext* Context, PIRP Irp)
     {
         const auto& Io = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl;
@@ -1468,6 +1515,9 @@ namespace Driver
 			break;
 		case Argus::DeviceControl::IoctlCodeRegisterProcessRule:
 			Status = DeviceControlRegisterProcessRule(GDriverContext, Irp);
+			break;
+		case Argus::DeviceControl::IoctlCodeRegisterImageRule:
+			Status = DeviceControlRegisterImageRule(GDriverContext, Irp);
 			break;
 		case Argus::DeviceControl::IoctlCodeRegisterProcess:
 			Status = DeviceControlRegisterProcess(GDriverContext, DeviceObject, Irp);

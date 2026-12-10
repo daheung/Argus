@@ -47,12 +47,6 @@ bool FSecurityProcessRules::Register(PEPROCESS Actor, PEPROCESS Target, EFlags F
     return true;
 }
 
-bool FSecurityProcessRule::AppliesToActor() const noexcept
-{
-    return ActorType == EActorType::Process &&
-        (TargetType == ETargetType::Any || (static_cast<uint32>(Flags) & ActorMask) != 0);
-}
-
 void FSecurityProcessRules::Remove(PEPROCESS Process) noexcept
 {
     if (!Process)
@@ -69,4 +63,10 @@ void FSecurityProcessRules::Remove(PEPROCESS Process) noexcept
         if (Removed.Actor) ObDereferenceObjectDeferDelete(Removed.Actor);
         if (Removed.Target) ObDereferenceObjectDeferDelete(Removed.Target);
     }
+}
+
+bool FSecurityProcessRule::AppliesToActor() const noexcept
+{
+    return ActorType == EActorType::Process &&
+        (TargetType == ETargetType::Any || (static_cast<uint32>(Flags) & ActorMask) != 0);
 }

@@ -236,6 +236,22 @@ static void HandleThreadNotifyRoutineFunc(HANDLE ProcessId, HANDLE ThreadId, BOO
 
 static void HandleImageNotifyRoutineFunc(PUNICODE_STRING FullImageName, HANDLE ProcessId, PIMAGE_INFO ImageInfo)
 {
+	PEPROCESS Process = nullptr;
+	if (ProcessId && !ImageInfo->SystemModeImage && NT_SUCCESS(PsLookupProcessByProcessId(ProcessId, &Process)))
+	{
+		FSecurityImageCreateView View{};
+		View.Actor = FSecurityProcessView::FromObject(Process);
+		View.ImagePath = FullImageName;
+		View.ImageInfo = ImageInfo;
+		if (ImageInfo->ExtendedInfoPresent)
+		{
+			View.FileObject = CONTAINING_RECORD(ImageInfo, IMAGE_INFO_EX, ImageInfo)->FileObject;
+		}
+
+		GDriverContext->GetSecurityManager().Execute(View);
+		ObDereferenceObject(Process);
+	}
+
 	GDriverContext->GetImageNotifyQueue().OnImageNotify(FullImageName, ProcessId, ImageInfo);
 }
 
@@ -294,15 +310,15 @@ static NTSTATUS HandleRegistryCallbackFunc(void* Context, void* ArgumentA, void*
 	return CallbackStatus;
 }
 
-NTSTATUS FDriverContext::InitializeContext(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept
+NTSTATUS FDriverContext::InitializeContext(PDRIVER_OBJECT InDriverObject, PUNICODE_STRING RegistryPath) noexcept
 {
-	CORE_UNREFERENCED_PARAMETER(DriverObject);
 	CORE_UNREFERENCED_PARAMETER(RegistryPath);
+	this->DriverObject = InDriverObject;
 	WIntlDynamic.Init();
 	return STATUS_SUCCESS;
 }
 
-NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath) noexcept
+NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT InDriverObject, PUNICODE_STRING RegistryPath) noexcept
 {
 	CORE_UNREFERENCED_PARAMETER(RegistryPath);
 
@@ -358,7 +374,7 @@ NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT DriverObject, PUNICO
 
 	LARGE_INTEGER RegistryCookie{};
 	UNICODE_STRING RegistryAltitude = RTL_CONSTANT_STRING(L"7657.124");
-	Status = CmRegisterCallbackEx(HandleRegistryCallbackFunc, &RegistryAltitude, DriverObject, this, &RegistryCookie, nullptr);
+	Status = CmRegisterCallbackEx(HandleRegistryCallbackFunc, &RegistryAltitude, InDriverObject, this, &RegistryCookie, nullptr);
 	if (!NT_SUCCESS(Status))
 	{
 		return Status;

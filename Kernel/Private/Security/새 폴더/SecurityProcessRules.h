@@ -4,18 +4,7 @@
 #include "Kernel/Public/Containers/KrnlContainerForward.h"
 #include "Kernel/Public/Containers/KrnlArray.h"
 #include "Kernel/Public/Containers/KrnlContainerLock.h"
-
-enum class EActorType : uint8 
-{ 
-    Any, 
-    Process 
-};
-
-enum class ETargetType : uint8 
-{ 
-    Any, 
-    Process 
-};
+#include "Kernel/Private/Security/SecurityTypes.h"
 
 struct FSecurityProcessRule
 {
