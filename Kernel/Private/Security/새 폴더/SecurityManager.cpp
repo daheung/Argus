@@ -222,6 +222,7 @@ FSecurityExecutionResult FSecurityManager::Execute(const FSecurityImageCreateVie
 {
 	const FStringView ImagePath(View.ImagePath);
 	FSecurityExecutionResult Result{};
+
 	ImageRules.ForEach([&](const FSecurityImageRule& Rule, uint32 Index)
 	{
 		if (Rule.Match(View.Actor.Object, ImagePath))

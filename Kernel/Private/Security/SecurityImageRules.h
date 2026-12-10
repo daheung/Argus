@@ -103,6 +103,7 @@ struct TIsTriviallyRelocatable<FSecurityImageRule>
 
 class FSecurityImageRules
 {
+public:
     using FLock = TKrnlContainerLock<EContainerLockType::Wait>;
 
 public:
@@ -142,6 +143,12 @@ public:
             }
         }
         return false;
+    }
+
+public:
+    NODISCARD FORCEINLINE const FLock& GetLock() const noexcept
+    {
+        return this->Lock;
     }
 
 private:
