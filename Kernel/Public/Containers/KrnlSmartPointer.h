@@ -10,7 +10,13 @@ public:
 	static constexpr ESPMode Mode = InMode;
 
 public:
-	FORCEINLINE explicit TKrnlSharedPtr()
+	FORCEINLINE explicit TKrnlSharedPtr() noexcept
+		: Object(nullptr)
+		, SharedReferenceCount()
+	{
+	}
+
+	FORCEINLINE explicit TKrnlSharedPtr(SharedPointerInternals::FNullTag*) noexcept
 		: Object(nullptr)
 		, SharedReferenceCount()
 	{
@@ -819,7 +825,7 @@ NODISCARD FORCEINLINE TKrnlSharedPtr<T, PoolType> MakeShared(ArgsType&&... Args)
 	T* Object = FKrnlMemory::MallocAlignment<PoolType, T>('EhSk');
 	if (Object == nullptr)
 	{
-		return {};
+		return TKrnlSharedPtr<T, PoolType>();
 	}
 
 	ConstructItem<T>(Object, Forward<ArgsType>(Args)...);

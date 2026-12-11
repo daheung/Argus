@@ -15,16 +15,8 @@ enum class ESecurityTargetKind : uint8
 	File,
 };
 
-struct FSecurityExecutionResult
-{
-	uint32 DetectionRuleIndex = static_cast<uint32>(INDEX_NONE);
-	bool HasActorRule = false;
-	bool BlockCreation = false;
-	bool ReduceActorRights = false;
-	bool ReduceTargetRights = false;
-	bool HasImageRule = false;
-	bool NeedsImageContentVerification = false;
-};
+namespace Argus::Notify { struct FProcessNotifyPolicy; }
+class FAgentState;
 
 struct FSecurityProcessView
 {
@@ -47,7 +39,7 @@ public:
 
 struct FSecurityProcessCreateView
 {
-	FSecurityProcessView Initiator{}; // CreatingThreadId.UniqueProcess.
+	FSecurityProcessView Actor{}; // CreatingThreadId.UniqueProcess.
 	FSecurityProcessView Child{};
 	PCUNICODE_STRING ImagePath = nullptr; // Borrowed from the creation callback.
 	PCUNICODE_STRING CommandLine = nullptr;
@@ -70,22 +62,8 @@ struct FSecurityImageCreateView
 
 struct FSecurityHandleView
 {
-	ESecurityTargetKind TargetKind = ESecurityTargetKind::Process;
-
-	// For duplicate, A is Recipient. Initiator and SourceOwner may differ from A.
-	FSecurityProcessView Recipient{};
-	FSecurityProcessView Initiator{};
-	FSecurityProcessView SourceOwner{};
-	FSecurityProcessView TargetProcess{};
-	PETHREAD TargetThread = nullptr;
-
-	ACCESS_MASK OriginalDesiredAccess = 0;
-	ACCESS_MASK DesiredAccess = 0;
-	bool bKernelHandle = false;
+	OB_PRE_OPERATION_INFORMATION& Info;
 };
-
-struct FSecurityHandleCreateView : FSecurityHandleView {};
-struct FSecurityHandleDuplicateView : FSecurityHandleView {};
 
 struct FSecurityFileOpenView
 {
@@ -128,12 +106,15 @@ public:
 	/**
 	 * @brief Construct the manager and its queue and process registry.
 	 * @param PoolTag Pool tag passed to both containers for their allocations.
+	 * @param InAgentState Registered Agent identity used for handle protection.
 	 */
-	FORCEINLINE explicit FSecurityManager(uint32 PoolTag) noexcept
-		: LogQueue(PoolTag)
+	FORCEINLINE explicit FSecurityManager(uint32 PoolTag, FAgentState& InAgentState) noexcept
+		: AgentState(InAgentState)
+		, LogQueue(PoolTag)
 		, ProcessRegistry(PoolTag)
 		, ProcessRules(PoolTag)
-		, ImageRules(PoolTag)
+		, ImageRulesExecutionState(PoolTag)
+		, ImageRules(PoolTag, ImageRulesExecutionState)
 	{
 	}
 
@@ -156,6 +137,11 @@ public:
 	 * @return True when a new rule was inserted. At least one endpoint must be concrete.
 	 */
 	bool RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Argus::Policy::EProcessPolicyFlags Flags, bool& AlreadyRegistered) noexcept;
+
+	NODISCARD FSecurityImageRulesExecutionState& GetImageRulesExecutionState() noexcept
+	{
+		return ImageRulesExecutionState;
+	}
 
 	bool RegisterImageRule(FSecurityImageRule&& Rule) noexcept
 	{
@@ -212,44 +198,36 @@ public:
 	/**
 	 * @brief Check process creation detection rules before evaluating child-creation restrictions.
 	 * @param View Creating process, child, command line, and image path when an exact path is available.
+	 * @param[in,out] CreationStatus OS callback status updated on a child-creation denial.
+	 * @param[in,out] OutPolicy Classification published with the process notification.
 	 * @pre IRQL <= APC_LEVEL. Borrowed objects and strings remain valid for this call.
-	 * @return The first matching detection rule index, or the process-rule decision when no detection rule matches.
+	 * @return Blocked if creation was denied, Completed for other processed events, or Failed for invalid input.
 	 */
-	FSecurityExecutionResult Execute(const FSecurityProcessCreateView& View) const noexcept;
+	ESecurityExecutionStatus Execute(const FSecurityProcessCreateView& View, NTSTATUS& CreationStatus, Argus::Notify::FProcessNotifyPolicy& OutPolicy) const noexcept;
 
 	/**
 	 * @brief Receive an image mapping notification for the process receiving the image.
 	 * @param View Receiving process, image metadata, and optional image path and file object.
 	 * @pre IRQL <= APC_LEVEL. Callback data remains valid for this call.
-	 * @return HasImageRule reports any match and HasActorRule reports an actor-specific match.
-	 * With image metadata, BlockCreation reports a policy denial and takes precedence over
-	 * NeedsImageContentVerification. Without metadata only the match flags are populated.
+	 * @return Blocked after removal, Deferred after queuing, Completed when no action is needed, or Failed on error.
 	 */
-	FSecurityExecutionResult Execute(const FSecurityImageCreateView& View) noexcept;
+	ESecurityExecutionStatus Execute(const FSecurityImageCreateView& View) noexcept;
 
 	/**
-	 * @brief Evaluate access restrictions when a process or thread handle is opened.
-	 * @param View Recipient of the new handle and the target process or thread.
-	 * @pre IRQL <= APC_LEVEL. Borrowed objects remain valid for this call.
-	 * @return Matching process-rule flags used by the callback to reduce the new handle's access.
+	 * @brief Evaluate access restrictions for a process or thread handle being created or duplicated.
+	 * @param View Pre-operation information borrowed for this call.
+	 * @return AccessReduced if requested rights changed, Completed if unchanged, or Failed for invalid input.
 	 */
-	FSecurityExecutionResult Execute(const FSecurityHandleCreateView& View) const noexcept;
-
-	/**
-	 * @brief Evaluate access restrictions for the destination handle in a duplication request.
-	 * @param View Recipient identifies the policy actor, which may differ from the initiator and source handle owner.
-	 * @pre IRQL <= APC_LEVEL. Borrowed objects remain valid for this call.
-	 * @return Matching process-rule flags used by the callback to reduce the duplicate handle's access.
-	 */
-	FSecurityExecutionResult Execute(const FSecurityHandleDuplicateView& View) const noexcept;
+	ESecurityExecutionStatus Execute(const FSecurityHandleView& View) const noexcept;
 
 public:
 	/**
 	 * @brief Remove the exiting process's rules and process registry entry.
 	 * @param View Exiting process instance supplied by the process exit callback.
 	 * @pre IRQL <= APC_LEVEL. The process object remains valid for this call.
+	 * @return Completed after cleanup, or Failed if the exiting process is missing.
 	 */
-	void Execute(const FSecurityProcessExitView& View) noexcept;
+	ESecurityExecutionStatus Execute(const FSecurityProcessExitView& View) noexcept;
 
 	/**
 	 * @brief Look up a selected process by its PID and creation time.
@@ -313,16 +291,15 @@ public:
 	NODISCARD static NTSTATUS ShouldAllowProcessAccess(PEPROCESS HandleOwner, PEPROCESS TargetProcess);
 
 private:
-	FSecurityExecutionResult EvaluateHandle(const FSecurityHandleView& View) const noexcept;
-	FSecurityExecutionResult EvaluateProcessRules(PEPROCESS Actor, PEPROCESS Target,
-		Argus::Policy::EProcessPolicyFlags ActorAction, Argus::Policy::EProcessPolicyFlags TargetAction) const noexcept;
 
+	FAgentState& AgentState;
 	FSecurityLogQueue LogQueue;
 	
 	FSecurityProcessRegistry ProcessRegistry;
 	
 	FSecurityProcessRules ProcessRules;
 
+	FSecurityImageRulesExecutionState ImageRulesExecutionState;
 	FSecurityImageRules ImageRules;
 
 	Argus::Policy::Detection::FBuiltInDetectionRules BuiltInDetectionRules;
@@ -349,34 +326,36 @@ private:
 
 private:
 	/**
-	 * @brief Process one new image mapping under the supplied rule. Registering a rule does
-	 * not revisit images already mapped before registration.
-	 * @param Process Live process receiving the mapping. Must equal ImageInfo.Actor.Object.
-	 * @param ImageInfo Borrowed load notification with image metadata and an optional path.
-	 * @param Rule Actor, image scope, trusted signing levels, and content verification option.
-	 *
-	 * A concrete actor selects one process instance. MatchAny covers all new image loads in
-	 * that instance. MatchFileOnly selects the specified file and MatchDirectoryTree selects
-	 * files beneath the directory. A null actor with a file or tree scope matches new loads
-	 * across processes in Execute. A null actor with MatchAny is invalid.
-	 *
-	 * Intended trust policy: a trusted signing level allows the image without a content check.
-	 * TrustNone exempts no signing level. For an untrusted image, deny when
-	 * bVerifyContentsIfUntrusted is false. Otherwise allow a match with the backing file
-	 * (including an unsigned image), deny a confirmed mismatch, and treat an unavailable
-	 * comparison as indeterminate.
-	 *
-	 * @note This implementation requires a concrete matching Rule.Actor even for path rules.
-	 * It does not yet implement the trust and content decision sequence described above.
-	 * @return STATUS_INVALID_PARAMETER for invalid input, STATUS_FAIL_CHECK for an actor or
-	 * scope mismatch, or the resulting operation status. Success alone does not establish
-	 * that the image contents were verified.
+	 * @brief Schedule enforcement of a matched image rule and report the scheduling outcome.
+	 * @param Process Target process from the image-load notification.
+	 * @param ImageBase Base address reported for the image in Process.
+	 * @param State Strong reference to the matched rule generation's execution state.
+	 * @pre Call at IRQL <= APC_LEVEL.
+	 * @return Deferred on successful queue insertion, FailedInsufficientResources on APC context
+	 *         allocation failure, or FailedInvalidParameter for a missing argument or failed insertion.
 	 */
-	NODISCARD NTSTATUS ApplyImageProtections(PEPROCESS Process, const FSecurityImageCreateView& ImageInfo, const FSecurityImageRule& Rule) noexcept;
+	NODISCARD ESecurityExecutionStatus ApplyImageProtections(PEPROCESS Process, PVOID ImageBase, const FSecurityImageRulesExecutionState::FStatePtr& State) noexcept;
 
-	//NODISCARD NTSTATUS ApplyImageProtectionsImpl(TPageArray<PEPROCESS> Processes, PVOID ImageBase, PFILE_OBJECT FileObject);
-	NODISCARD NTSTATUS ApplyImageProtectionsImpl(PEPROCESS Processes, PVOID ImageBase, PFILE_OBJECT FileObject, bool bVerifyContentsIfUntrusted);
+	/**
+	 * @brief Queue a normal kernel APC on the calling thread to attempt the unmap.
+	 * @param Process Target process. The APC context acquires its own process reference.
+	 * @param ImageBase Address copied from the image-load notification.
+	 * @param State Strong reference copied into the APC context for policy checks and accounting.
+	 * @pre Supply valid arguments at IRQL <= APC_LEVEL. The manager must outlive the queued callback.
+	 * @details The APC checks the generation's active flag before attempting the unmap. Its context
+	 *          releases both references on completion, thread rundown, or queue insertion failure.
+	 * @return STATUS_PENDING on insertion, STATUS_INSUFFICIENT_RESOURCES on allocation failure,
+	 *         or STATUS_INTERNAL_ERROR if the thread's APC queue rejects the request.
+	 */
+	NODISCARD NTSTATUS DeferApplyImageProtections(PEPROCESS Process, PVOID ImageBase, const FSecurityImageRulesExecutionState::FStatePtr& State);
 
-	//NODISCARD NTSTATUS ApplyImageProtectionsImplWhenApcsDisabled(TPageArray<PEPROCESS> Processes, PVOID ImageBase, PFILE_OBJECT FileObject);
-	NODISCARD NTSTATUS ApplyImageProtectionsImplWhenApcsDisabled(PEPROCESS Processes, PVOID ImageBase, PFILE_OBJECT FileObject, bool bVerifyContentsIfUntrusted);
+	/**
+	 * @brief Synchronously unmap the section view containing ImageBase in the target process.
+	 * @param Process Referenced target process. The caller keeps it valid for the duration of the call.
+	 * @param ImageBase Address in the target address space. If the address has been reused,
+	 *                  the operation targets the view currently containing it.
+	 * @pre Call at PASSIVE_LEVEL.
+	 * @return STATUS_SUCCESS on successful unmap, or the failure status from ZwUnmapViewOfSection.
+	 */
+	NODISCARD NTSTATUS ApplyImageProtectionsImpl(PEPROCESS Process, PVOID ImageBase);
 };

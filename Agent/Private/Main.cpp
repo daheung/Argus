@@ -65,7 +65,7 @@ namespace
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 5;
-	constexpr uint32 AgentPatchVersion = 10;
+	constexpr uint32 AgentPatchVersion = 15;
 	constexpr WCHAR ProtectedExecutableName[] = L"maruexe.local.exe";
 	constexpr WCHAR AgentServiceName[] = L"ArgusAgent";
 	std::atomic<HANDLE> GStopEvent{ nullptr };
@@ -177,6 +177,42 @@ namespace
 		if (Status == ERegisterProcessStatus::AlreadyRegistered) return ERegisterProtectedResult::AlreadyRegistered;
 		Log(stderr, 0, "ERROR", "process.register_failed", "pid=%u status=%u", ProcessId, static_cast<uint32>(Status));
 		return ERegisterProtectedResult::Failed;
+	}
+
+	void RegisterTestImageRule(HANDLE Device)
+	{
+		constexpr wchar_t TestDllPath[] = LR"(C:\ArgusTest\probe_dll.dll)";
+		const wchar_t Drive[] = {TestDllPath[0], L':', L'\0'};
+		std::vector<wchar_t> Target(32768);
+		if (!QueryDosDeviceW(Drive, Target.data(), static_cast<DWORD>(Target.size())))
+		{
+			Log(stderr, 0, "ERROR", "image.test_path_failed", "path=\"%ls\" win32=%lu", TestDllPath, GetLastError());
+			return;
+		}
+		// The image callback reports a native device path. The first DOS mapping is current.
+		std::wstring Path(Target.data());
+		Path += TestDllPath + 2;
+		if (Path.size() > UINT16_MAX / sizeof(wchar_t))
+		{
+			Log(stderr, 0, "ERROR", "image.test_path_failed", "path=\"%ls\" reason=path_too_long", TestDllPath);
+			return;
+		}
+		Argus::DeviceControl::FRegisterImageRule Rule{};
+		Rule.Actor = {EProcessSelector::Any, 0, 0};
+		Rule.Scope = ESecurityImageMatchScope::MatchFileOnly;
+		Rule.TrustSet = ESecurityImageTrustSet::TrustNone;
+		Rule.ImagePathBytes = static_cast<uint32>(Path.size() * sizeof(wchar_t));
+		std::vector<uint8> Request(sizeof(Rule) + Rule.ImagePathBytes);
+		std::memcpy(Request.data(), &Rule, sizeof(Rule));
+		std::memcpy(Request.data() + sizeof(Rule), Path.data(), Rule.ImagePathBytes);
+		DWORD BytesReturned = 0;
+		if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeRegisterImageRule,
+			Request.data(), static_cast<DWORD>(Request.size()), nullptr, 0, &BytesReturned, nullptr))
+		{
+			Log(stderr, 0, "ERROR", "image.rule_register_failed", "actor=any path=\"%ls\" win32=%lu", Path.c_str(), GetLastError());
+			return;
+		}
+		Log(stdout, 0, "INFO", "image.test_rule_registered", "actor=any path=\"%ls\"", Path.c_str());
 	}
 
 	void RegisterAndTrackProtectedProcess(HANDLE Device, FProtectedProcessMap& Processes,
@@ -1391,6 +1427,7 @@ static int RunAgent(HANDLE StopEvent, const std::wstring* RulePath = nullptr)
 	}
 
 	Log(stdout, 0, "INFO", "process.register", "role=agent pid=%lu", GetCurrentProcessId());
+	RegisterTestImageRule(Device);
 	const std::wstring Path = RulePath == nullptr ? DefaultRulePath() : *RulePath;
 	const bool RulesInstalled = LoadAndRegisterRules(Device, Path, RulePath != nullptr);
 	if (!RulesInstalled && RulePath != nullptr)

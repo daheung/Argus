@@ -41,4 +41,44 @@ namespace Argus::Policy
 		TargetReduceProcessHandleRights	= 1u << 3,
 		TargetReduceThreadHandleRights	= 1u << 4,
 	};
+
+	NODISCARD FORCEINLINE constexpr uint32 operator&(uint32 Lhs, EProcessPolicyFlags Rhs) noexcept
+	{
+		return Lhs & static_cast<uint32>(Rhs);
+	}
+
+	NODISCARD FORCEINLINE constexpr uint32 operator&(EProcessPolicyFlags Lhs, uint32 Rhs) noexcept
+	{
+		return Rhs & Lhs;
+	}
+
+	NODISCARD FORCEINLINE constexpr EProcessPolicyFlags operator&(EProcessPolicyFlags Lhs, EProcessPolicyFlags Rhs) noexcept
+	{
+		return static_cast<EProcessPolicyFlags>(static_cast<uint32>(Lhs) & Rhs);
+	}
+
+	NODISCARD FORCEINLINE constexpr uint32 operator|(uint32 Lhs, EProcessPolicyFlags Rhs) noexcept
+	{
+		return Lhs | static_cast<uint32>(Rhs);
+	}
+
+	NODISCARD FORCEINLINE constexpr uint32 operator|(EProcessPolicyFlags Lhs, uint32 Rhs) noexcept
+	{
+		return Rhs | Lhs;
+	}
+
+	NODISCARD FORCEINLINE constexpr EProcessPolicyFlags operator|(EProcessPolicyFlags Lhs, EProcessPolicyFlags Rhs) noexcept
+	{
+		return static_cast<EProcessPolicyFlags>(static_cast<uint32>(Lhs) | Rhs);
+	}
+
+	NODISCARD FORCEINLINE constexpr EProcessPolicyFlags operator~(EProcessPolicyFlags Flags) noexcept
+	{
+		return static_cast<EProcessPolicyFlags>(~static_cast<uint32>(Flags));
+	}
+
+	NODISCARD FORCEINLINE constexpr bool operator!(EProcessPolicyFlags Flags) noexcept
+	{
+		return Flags == EProcessPolicyFlags::None;
+	}
 }

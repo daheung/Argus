@@ -38,7 +38,8 @@ namespace SharedPointerInternals
 		TKrnlReferenceControllerBase(const TKrnlReferenceControllerBase& Other) = delete;
 		FORCEINLINE TKrnlReferenceControllerBase& operator=(const TKrnlReferenceControllerBase& Other) = delete;
 
-		virtual ~TKrnlReferenceControllerBase() noexcept {}
+		// DeleteThis destroys the concrete controller and frees its pool allocation.
+		~TKrnlReferenceControllerBase() noexcept = default;
 
 	public:
 		FORCEINLINE bool IsUnique() const
@@ -682,7 +683,7 @@ namespace SharedPointerInternals
 
 		virtual void DeleteThis() noexcept override
 		{
-			this->~TKrnlReferenceControllerWithDeleter();
+			DestructItem(this);
 			FKrnlMemory::Free(this);
 		}
 
@@ -727,7 +728,14 @@ namespace SharedPointerInternals
 				// virtual dispatch. The unqualified call below preserves virtual
 				// destructor dispatch when Type has a virtual destructor.
 				Type* Allocation = static_cast<Type*>(Object);
-				Allocation->~Type();
+				if constexpr (__has_virtual_destructor(Type))
+				{
+					Allocation->~Type();
+				}
+				else
+				{
+					DestructItem(Allocation);
+				}
 				FKrnlMemory::Free(Allocation);
 			}
 		}

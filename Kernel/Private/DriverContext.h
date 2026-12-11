@@ -25,7 +25,7 @@ public:
 		, ImageNotifyQueue(Tag)
 		, RegistryNotifyQueue(Tag)
 		, ObjectOperationNotifyQueue(Tag)
-		, SecurityManager(Tag)
+		, SecurityManager(Tag, AgentState)
 	{
 	}
 
@@ -143,6 +143,9 @@ private:
 	/** Owns the file-system filter, its mode, and its operation containers. */
 	FMinifilter Minifilter;
 
+	/** Tracks the registered Agent process used for IOCTL authorization and handle protection. */
+	FAgentState AgentState;
+
 	/** Owns built-in rules, security logs and selected process identities. */
 	FSecurityManager SecurityManager;
 
@@ -159,9 +162,6 @@ private:
 	/** Applies the current registry-operation rules in the Cm callback. */
 	DEPRECATED("Legacy registry callback; move policy evaluation to FSecurityManager.")
 	FRegistryCallback RegistryCallback;
-
-	/** Tracks the registered Agent process used for IOCTL authorization. */
-	FAgentState AgentState;
 
 	/** Legacy registry-rule collection; FSecurityManager will own rules. */
 	DEPRECATED("Legacy registry-rule storage; move rule ownership to FSecurityManager.")

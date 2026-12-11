@@ -2,7 +2,7 @@
 
 Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 모드 Agent로 구성된 안티치트 프로젝트입니다. 커널에서 프로세스, 스레드, 이미지 로드, 레지스트리, 객체 핸들 및 파일 시스템 이벤트를 처리하고, Agent가 보호 대상을 등록하고 알림을 조회해 기록합니다.
 
-현재 Argus의 프로젝트 버전은 **1.5.10**입니다.
+현재 Argus의 프로젝트 버전은 **1.5.16**입니다.
 
 ## 정책과 규칙 용어
 
@@ -17,6 +17,8 @@ Argus는 Windows x64 환경에서 동작하는 커널 드라이버와 사용자 
 현재 프로세스 생성 콜백은 내장 Sigma 탐지 규칙을 순서대로 평가하고, 첫 일치를 찾으면 콜백의 정책 상태를 `AccessBlocked`로 설정합니다. 단일 이벤트 규칙의 동적 등록은 프로토콜과 Agent 송신까지 구현돼 있고 커널 수신·평가는 미구현입니다. 이미 동작하는 보호·격리 **인스턴스 등록** IOCTL은 특정 프로세스를 지정합니다. 격리 등록 시에는 그 인스턴스에 적용할 기존 제약 플래그도 전달합니다.
 
 Graph는 조건식을 표현하고 실행하기 위한 설계입니다. 현재 내장 탐지 규칙은 커널에서 후위식 연산 목록을 직접 평가합니다. [접근 정책 설계](Docs/SECURITY_MANAGER_DESIGN.md) · [Graph 구현 설계](Docs/GRAPH_RUNTIME_DESIGN_DRAFT.md)
+
+이미지 규칙의 적용 시점, APC의 참조 수명, 실패 카운터 해석은 [이미지 보호 설계와 트러블슈팅](Docs/IMAGE_PROTECTION_DESIGN.md)을 참고하세요.
 
 ### Agent에서 프로세스 규칙 등록
 
@@ -59,7 +61,7 @@ Agent는 시작할 때 이미 실행 중인 `maruexe.local.exe`를 찾고, 이�
    cmake --build --preset release
    ```
 
-   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.5.10-x64.msi`입니다.
+   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.5.16-x64.msi`입니다.
 
 ---
 

@@ -106,6 +106,10 @@ extern "C" BOOLEAN NTAPI KeInsertQueueApc(
     _In_ KPRIORITY Increment
 );
 
+extern "C" BOOLEAN NTAPI KeTestAlertThread(
+    _In_ KPROCESSOR_MODE Mode
+);
+
 // --
 
 extern "C" BOOLEAN NTAPI ExEnumHandleTable(
