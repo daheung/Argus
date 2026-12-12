@@ -16,8 +16,8 @@
 #include "Core/Public/Memory/Memory.h"
 
 #define MAJOR_VERSION 0x01
-#define MINOR_VERSION 0x05
-#define PATCH_VERSION 0x0E
+#define MINOR_VERSION 0x06
+#define PATCH_VERSION 0x00
 
 #if !defined(NDEBUG)
 	#define DEBUG

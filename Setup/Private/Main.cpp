@@ -626,6 +626,31 @@ namespace
 		return true;
 	}
 
+	bool RemoveAgentLogs(const std::wstring& LogDir, bool bPreserveDiagnostics)
+	{
+		const DWORD Attributes = GetFileAttributesW(LogDir.c_str());
+		if (Attributes == INVALID_FILE_ATTRIBUTES)
+		{
+			const DWORD Code = GetLastError();
+			if (Code == ERROR_FILE_NOT_FOUND || Code == ERROR_PATH_NOT_FOUND) return true;
+			Error(L"GetFileAttributesW(Argus log directory)", Code);
+			return false;
+		}
+		if ((Attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || (Attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+		{
+			Error(L"Argus log directory validation", ERROR_INVALID_REPARSE_DATA);
+			return false;
+		}
+
+		bool Success = RemoveFileIfPresent(Join(LogDir, L"Agent.bin"));
+		if (!bPreserveDiagnostics)
+		{
+			Success = RemoveFileIfPresent(Join(LogDir, L"Agent.log")) && Success;
+			Success = RemoveEmptyDirectory(LogDir) && Success;
+		}
+		return Success;
+	}
+
 	bool Uninstall()
 	{
 		std::wstring Programs, Data;
@@ -681,8 +706,7 @@ namespace
 			Success = RemoveInstallContents(InstallDir, L"", false);
 			Success = RemoveEmptyDirectory(InstallDir) && Success;
 		}
-		Success = RemoveFileIfPresent(Join(LogDir, L"Agent.log")) && Success;
-		Success = RemoveEmptyDirectory(LogDir) && Success;
+		Success = RemoveAgentLogs(LogDir, false) && Success;
 		if (Success)
 		{
 			std::wprintf(NeedReboot ? L"Argus removed; restart Windows to finish.\n" : L"Argus removed.\n");
@@ -775,9 +799,11 @@ namespace
 	// Run only for an explicit MSI removal, before MSI removes its own files.
 	bool MsiCleanInstallFolder()
 	{
-		std::wstring InstallDir;
-		if (!ModuleDirectory(InstallDir) || !ValidateInstallDirectory(InstallDir)) return false;
-		return RemoveInstallContents(InstallDir, L"", true);
+		std::wstring InstallDir, Data;
+		if (!ModuleDirectory(InstallDir) || !ValidateInstallDirectory(InstallDir) ||
+			!KnownFolder(FOLDERID_ProgramData, Data)) return false;
+		if (!RemoveInstallContents(InstallDir, L"", true)) return false;
+		return RemoveAgentLogs(Join(Data, L"Argus"), true);
 	}
 
 	bool TokenHasSid(HANDLE Token, const std::wstring& SidString, BOOL& Present)

@@ -2,7 +2,7 @@
 
 Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동을 기록하는 안티치트 프로젝트입니다. 커널 드라이버인 `ArgusKernel`은 접근 요청을 검사하고 이벤트를 수집합니다. 사용자 모드에서 실행되는 `ArgusAgent`는 보호할 게임 인스턴스를 찾아 드라이버에 등록하고, 수집한 이벤트를 로그에 기록합니다.
 
-현재 프로젝트 버전은 **1.5.16**입니다.
+현재 프로젝트 버전은 **1.6.0**입니다.
 
 ## Features
 
@@ -46,7 +46,7 @@ Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동�
    cmake --build --preset release
    ```
 
-   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. 생성 경로는 `.build/windows-msvc-x64/Msi/Release/Argus-1.5.16-x64.msi`입니다.
+   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. `Argus-1.6.0-x64.msi`는 `.build/windows-msvc-x64/Msi/Release`와 `.build/windows-msvc-x64/Bundle/Release`에 생성됩니다.
 
 ---
 

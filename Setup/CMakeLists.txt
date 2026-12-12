@@ -1,6 +1,6 @@
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.23)
-    project(ArgusSetup VERSION 1.5.16 LANGUAGES CXX)
+    project(ArgusSetup VERSION 1.6.0 LANGUAGES CXX)
     set(CMAKE_CXX_STANDARD 17)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
@@ -11,32 +11,39 @@ target_link_libraries(ArgusSetup PRIVATE Advapi32 Shell32 Ole32 Newdev Netapi32)
 target_link_options(ArgusSetup PRIVATE "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
 
 if(TARGET ArgusAgent AND TARGET ArgusKernelPackage)
-    add_custom_target(ArgusBundle
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>/Driver"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:ArgusSetup>" "${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>/ArgusSetup.exe"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:ArgusAgent>" "${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>/ArgusAgent.exe"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/.build/signing/ArgusTest.cer" "${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>/ArgusTest.cer"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_BINARY_DIR}/Kernel/$<CONFIG>/ArgusKernelPackage" "${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>/Driver"
+    set(ARGUS_BUNDLE_DIR "${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>")
+    add_custom_target(ArgusBundleFiles
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${ARGUS_BUNDLE_DIR}/Driver"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:ArgusSetup>" "${ARGUS_BUNDLE_DIR}/ArgusSetup.exe"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:ArgusAgent>" "${ARGUS_BUNDLE_DIR}/ArgusAgent.exe"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/.build/signing/ArgusTest.cer" "${ARGUS_BUNDLE_DIR}/ArgusTest.cer"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_BINARY_DIR}/Kernel/$<CONFIG>/ArgusKernelPackage" "${ARGUS_BUNDLE_DIR}/Driver"
         DEPENDS ArgusSetup ArgusAgent ArgusKernelPackage
         VERBATIM
     )
-    set_target_properties(ArgusBundle PROPERTIES FOLDER "Packaging")
+    add_custom_target(ArgusBundle)
+    set_target_properties(ArgusBundle ArgusBundleFiles PROPERTIES FOLDER "Packaging")
 
     find_program(ARGUS_WIX_EXECUTABLE NAMES wix wix.exe
         HINTS "${PROJECT_SOURCE_DIR}/.build/wix4-tools")
     if(ARGUS_WIX_EXECUTABLE)
+        set(ARGUS_MSI_NAME "Argus-${PROJECT_VERSION}-x64.msi")
+        set(ARGUS_MSI_PATH "${CMAKE_BINARY_DIR}/Msi/$<CONFIG>/${ARGUS_MSI_NAME}")
         add_custom_target(ArgusMsi ALL
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/Msi/$<CONFIG>"
             COMMAND "${ARGUS_WIX_EXECUTABLE}" build -arch x64
                 -d "ArgusVersion=${PROJECT_VERSION}"
-                -d "BundleDir=${CMAKE_BINARY_DIR}/Bundle/$<CONFIG>"
-                -out "${CMAKE_BINARY_DIR}/Msi/$<CONFIG>/Argus-${PROJECT_VERSION}-x64.msi"
+                -d "BundleDir=${ARGUS_BUNDLE_DIR}"
+                -out "${ARGUS_MSI_PATH}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/Wix/Argus.wxs"
-            DEPENDS ArgusBundle
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ARGUS_MSI_PATH}" "${ARGUS_BUNDLE_DIR}/${ARGUS_MSI_NAME}"
+            DEPENDS ArgusBundleFiles
             VERBATIM
         )
+        add_dependencies(ArgusBundle ArgusMsi)
         set_target_properties(ArgusMsi PROPERTIES FOLDER "Packaging")
     else()
-        message(STATUS "WiX Toolset not found: install wix.exe and reconfigure to enable ArgusMsi")
+        add_dependencies(ArgusBundle ArgusBundleFiles)
+        message(WARNING "ArgusBundle will lack the MSI. Install wix.exe and reconfigure to enable ArgusMsi.")
     endif()
 endif()
