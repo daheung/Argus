@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/GraphNode.h for new code.
 #pragma once
 #if 0 // Previous FPGraphNode and builder implementation.
 
@@ -389,7 +390,7 @@ namespace Argus::Graph
     struct TGraphNodeBuilder;
 
     template <EPoolType InPoolType>
-    class FPGraphNodeBase
+    class DEPRECATED("Use Agent/Public/PGraph/GraphNode.h for new code.") FPGraphNodeBase
     {
         template <typename NodeType> 
         friend struct TGraphNodeBuilder;

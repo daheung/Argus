@@ -4,6 +4,7 @@
 #include "Agent/Private/Logging/BinaryLogWriter.h"
 #include "Agent/Private/Minifilter/FileLogWorker.h"
 #include "Agent/Private/Notify/ObjectEvents.h"
+#include "Agent/Private/Notify/ImageThreadEvents.h"
 #include "Agent/Private/Notify/ProcessEvents.h"
 #include "Agent/Private/Notify/RegistryEvents.h"
 #include <filesystem>
@@ -53,6 +54,30 @@ int wmain(int Argc, wchar_t** Argv)
 		FObjectOperationNotifyRecord Object{};
 		Object.DesiredAccessBeforePolicy = 7;
 		LogObjectOperationRecord(Object);
+		FImageNotifySlot Image{};
+		Image.Record.LoadedAt = 125;
+		Image.Record.ProcessId = 77;
+		Image.Record.ImageSize = 0x100002000ULL;
+		Image.Record.ImageBaseAddress = 0x7ff700001000ULL;
+		Image.Record.ImageFileNameBytes = Bytes;
+		std::memcpy(Image.ImageFileName, Data, Bytes);
+		LogImageNotify(Image);
+		FThreadNotifyRecord Thread{};
+		Thread.ProcessId = 77;
+		Thread.ThreadId = 89;
+		Thread.CreatedAt = 126;
+		Thread.NotifyType = Argus::Notify::EThreadNotifyType::Created;
+		LogThreadNotify(Thread);
+		Thread.NotifyType = Argus::Notify::EThreadNotifyType::Exited;
+		Thread.ExitedAt = 127;
+		LogThreadNotify(Thread);
+		Thread.NotifyType = Argus::Notify::EThreadNotifyType::Unknown;
+		LogThreadNotify(Thread);
+		for (uint32 Size : {0u, 3u, 258u})
+		{
+			Image.Record.ImageFileNameBytes = Size;
+			LogImageNotify(Image);
+		}
 		Log(stderr, 0, "WARN", "test.diagnostic", "count=%d", 1);
 	}
 
@@ -78,13 +103,15 @@ int wmain(int Argc, wchar_t** Argv)
 	std::ifstream Text(Directory / "Agent.log");
 	const std::string Diagnostics{std::istreambuf_iterator<char>(Text), {}};
 	CHECK(Diagnostics.find("test.diagnostic") != std::string::npos);
+	CHECK(Diagnostics.find("image.invalid_name_length") != std::string::npos);
+	CHECK(Diagnostics.find("thread.unknown_notification") != std::string::npos);
 	CHECK(Diagnostics.find("AUDIT") == std::string::npos && Diagnostics.find("BLOCK") == std::string::npos);
 
 	FBinaryLogReader Reader;
 	FILE* Input = nullptr;
 	CHECK(_wfopen_s(&Input, Path.c_str(), L"rb") == 0);
 	CHECK(Reader.Open(Input));
-	constexpr uint64 Count = 6 + 64 * 6;
+	constexpr uint64 Count = 12 + 64 * 6;
 	unsigned FileCounts[5]{};
 	for (uint64 Index = 1; Index <= Count; ++Index)
 	{
@@ -103,6 +130,32 @@ int wmain(int Argc, wchar_t** Argv)
 			CHECK(Event.ProcessId == 77 && Event.Image.Bytes == Bytes && Event.CommandLine.Bytes == Bytes);
 			CHECK(std::memcmp(Raw.data() + Event.Image.Offset, Data, Bytes) == 0);
 			CHECK(std::memcmp(Raw.data() + Event.CommandLine.Offset, Data, Bytes) == 0);
+		}
+		if (Index == 7 || (Index >= 10 && Index <= 12))
+		{
+			CHECK(Header.EventType == ELogEventType::ImageLoad && Header.Timestamp == 125);
+			CHECK(Header.Level == ELogLevel::Audit);
+			FImageLoadLogRecord Event{};
+			std::memcpy(&Event, Raw.data() + sizeof(Header), sizeof(Event));
+			CHECK(Event.ProcessId == 77 && Event.ImageSize == 0x100002000ULL);
+			CHECK(Event.ImageBaseAddress == 0x7ff700001000ULL);
+			if (Index == 7)
+			{
+				CHECK(Event.Image.Bytes == Bytes && Event.Image.Offset == sizeof(Header) + sizeof(Event));
+				CHECK(std::memcmp(Raw.data() + Event.Image.Offset, Data, Bytes) == 0);
+			}
+			else
+			{
+				CHECK(!Event.Image.Bytes && !Event.Image.Offset);
+			}
+		}
+		if (Index == 8 || Index == 9)
+		{
+			CHECK(Header.EventType == (Index == 8 ? ELogEventType::ThreadCreate : ELogEventType::ThreadExit));
+			CHECK(Header.Timestamp == (Index == 8 ? 126 : 127) && Header.Level == ELogLevel::Audit);
+			FThreadLogRecord Event{};
+			std::memcpy(&Event, Raw.data() + sizeof(Header), sizeof(Event));
+			CHECK(Event.ProcessId == 77 && Event.ThreadId == 89);
 		}
 		if (Header.EventType >= ELogEventType::FileCreate && Header.EventType <= ELogEventType::FileClose)
 		{
@@ -148,6 +201,55 @@ int wmain(int Argc, wchar_t** Argv)
 		CHECK(!Writer.Open(Tail.c_str(), Recovered));
 		CHECK(FS::file_size(Tail) == Length);
 	}
+	// Two 48-byte records per generation. A single batch crosses nine boundaries.
+	const auto Rotation = Directory / "Rotation";
+	CHECK(FS::create_directory(Rotation));
+	const auto Active = Rotation / "Agent.bin";
+	FBinaryLogWriter Small(120);
+	CHECK(Small.Open(Active.c_str(), Recovered));
+	for (int Index = 1; Index <= 19; ++Index)
+		Batch.Append(ELogEventType::ThreadCreate, Index, FThreadLogRecord{});
+	CHECK(Small.Write(Batch));
+	Small.Close();
+	CHECK(!FS::exists(Rotation / "Agent.008.bin"));
+	for (int Index = 0; Index <= 7; ++Index)
+	{
+		const auto Part = Index ? Rotation / ("Agent.00" + std::to_string(Index) + ".bin") : Active;
+		CHECK(FS::file_size(Part) == (Index ? 120u : 72u));
+		CHECK(_wfopen_s(&Input, Part.c_str(), L"rb") == 0 && Reader.Open(Input));
+		for (int N = 0; N < (Index ? 2 : 1); ++N)
+		{
+			CHECK(Reader.Next() == ELogReadResult::Record);
+			FLogRecordHeader Header{};
+			std::memcpy(&Header, Reader.GetRecord().data(), sizeof(Header));
+			CHECK(Header.Timestamp == 19 - Index * 2 + N);
+		}
+		CHECK(Reader.Next() == ELogReadResult::End);
+		std::fclose(Input);
+	}
+	const auto Old = Rotation / "Agent.007.bin";
+	FS::last_write_time(Old, FS::file_time_type::clock::now() - std::chrono::hours(192));
+	CHECK(Small.Open(Active.c_str(), Recovered) && !FS::exists(Old));
+	Batch.Append(ELogEventType::ThreadExit, 20, FThreadLogRecord{});
+	CHECK(Small.Write(Batch) && FS::file_size(Active) == 120);
+	Small.Close();
+	CHECK(Small.Open(Active.c_str(), Recovered) && FS::file_size(Active) == 24);
+	Small.Close();
+	CHECK(FS::file_size(Rotation / "Agent.001.bin") == 120);
+	// An idle log that already expired must not remain in slot 1 after restart.
+	const auto Idle = Directory / "Idle.bin";
+	FS::copy_file(Path, Idle);
+	{
+		std::fstream Stream(Idle, std::ios::in | std::ios::out | std::ios::binary);
+		Stream.seekp(offsetof(FLogFileHeader, CreatedAt));
+		const int64 OldTime = 1;
+		Stream.write(reinterpret_cast<const char*>(&OldTime), sizeof(OldTime));
+	}
+	FS::last_write_time(Idle, FS::file_time_type::clock::now() - std::chrono::hours(192));
+	CHECK(Writer.Open(Idle.c_str(), Recovered));
+	CHECK(FS::file_size(Idle) == sizeof(FLogFileHeader));
+	CHECK(!FS::exists(Directory / "Idle.001.bin"));
+	Writer.Close();
 	std::printf("Binary log tests passed\n");
 	return 0;
 }

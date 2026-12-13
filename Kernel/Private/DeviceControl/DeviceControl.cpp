@@ -383,16 +383,12 @@ NTSTATUS DeviceControlGetImageNotify(FDriverContext* Context, PDEVICE_OBJECT Dev
 		Slot.Record.ImageSize = Info.ImageSize;
 		Slot.Record.ImageBaseAddress = Info.ImageBaseAddress;
 		
-		const uint32 ImageFileNameBytes = static_cast<uint32>(Info.ImageFileNameChars) * sizeof(WCHAR);
-		if (Info.ImageFileName != nullptr)
+		const uint32 PathBytes = static_cast<uint32>(Info.ImageFile.Len()) * sizeof(WCHAR);
+		constexpr uint32 MaxPathBytes = sizeof(Slot.ImageFileName) - sizeof(WCHAR);
+		Slot.Record.ImageFileNameBytes = CoreMin(PathBytes, MaxPathBytes);
+		if (Slot.Record.ImageFileNameBytes != 0)
 		{
-			const uint32 CommandBufferBytes = CoreMin(ImageFileNameBytes, sizeof(Slot.ImageFileName) - sizeof(WCHAR));
-			Slot.Record.ImageFileNameBytes = CommandBufferBytes;
-
-			if (CommandBufferBytes != 0)
-			{
-				RtlCopyMemory(Slot.ImageFileName, Info.ImageFileName, CommandBufferBytes);
-			}
+			RtlCopyMemory(Slot.ImageFileName, *Info.ImageFile, Slot.Record.ImageFileNameBytes);
 		}
 
 		const size_t SlotStride = static_cast<size_t>(Index) * SlotBytes;

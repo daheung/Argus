@@ -4,14 +4,13 @@
 #include "Agent/Private/Logging/AgentTrace.h"
 #include "Agent/Private/Minifilter/FileLogWorker.h"
 #include "Agent/Private/Notify/ObjectEvents.h"
+#include "Agent/Private/Notify/ImageThreadEvents.h"
 #include "Agent/Private/Notify/ProcessEvents.h"
 #include "Agent/Private/Protection/ProcessRegistration.h"
 #include "Agent/Private/Notify/RegistryEvents.h"
 #include "Agent/Private/DeviceControl/RuleRegistration.h"
 #include "Core/Public/DeviceControl/DeviceControlDefines.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
-#include "Core/Public/DeviceControl/Protocols/ThreadNotifyProtocol.h"
-#include "Core/Public/DeviceControl/Protocols/ImageNotifyProtorol.h"
 #include <cstring>
 #include <system_error>
 
@@ -57,7 +56,7 @@ namespace Argus::Agent
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 6;
-	constexpr uint32 AgentPatchVersion = 0;
+	constexpr uint32 AgentPatchVersion = 1;
 	bool IsStopRequested(HANDLE StopEvent) noexcept
 	{
 		return HasServiceLogFailed() || (StopEvent != nullptr && WaitForSingleObject(StopEvent, 0) == WAIT_OBJECT_0);
@@ -255,6 +254,14 @@ namespace Argus::Agent
 				}
 
 				const size_t Count = BytesReturned / sizeof(Argus::DeviceControl::FThreadNotifyRecord);
+				if (Count)
+				{
+					FReplyLogBatch ReplyLogs;
+					for (size_t Index = 0; Index < Count; ++Index)
+					{
+						LogThreadNotify(ThreadRecords[Index]);
+					}
+				}
 				if (Count < SlotsPerRequest)
 				{
 					break;
@@ -286,6 +293,14 @@ namespace Argus::Agent
 				}
 
 				const size_t Count = BytesReturned / sizeof(Argus::DeviceControl::FImageNotifySlot);
+				if (Count)
+				{
+					FReplyLogBatch ReplyLogs;
+					for (size_t Index = 0; Index < Count; ++Index)
+					{
+						LogImageNotify(ImageSlots[Index]);
+					}
+				}
 				if (Count < SlotsPerRequest)
 				{
 					break;

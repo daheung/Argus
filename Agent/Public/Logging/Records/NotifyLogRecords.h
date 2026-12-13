@@ -12,6 +12,22 @@ namespace Argus::Agent
 	};
 
 #pragma pack(push, 1)
+	// Timestamp in FLogRecordHeader is LoadedAt, CreatedAt or ExitedAt respectively.
+	struct FImageLoadLogRecord
+	{
+		uint32 ProcessId;
+		uint32 Reserved;
+		uint64 ImageSize;
+		uint64 ImageBaseAddress;
+		FLogStringDescriptor Image;
+	};
+
+	struct FThreadLogRecord
+	{
+		uint32 ProcessId;
+		uint32 ThreadId;
+	};
+
 	struct FProcessLogRecord
 	{
 		int64 CreatedAt;
@@ -68,6 +84,8 @@ namespace Argus::Agent
 		uint32 ReturnStatus;
 	};
 #pragma pack(pop)
+	static_assert(sizeof(FImageLoadLogRecord) == 32);
+	static_assert(sizeof(FThreadLogRecord) == 8);
 	static_assert(sizeof(FProcessLogRecord) == 64);
 	static_assert(sizeof(FRegistryLogRecord) == 48);
 	static_assert(sizeof(FObjectLogRecord) == 64);

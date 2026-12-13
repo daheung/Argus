@@ -1,4 +1,4 @@
-#include "Kernel/Private/Security/새 폴더/SecurityProcessRegistry.h"
+#include "Kernel/Private/Security/SecurityProcessRegistry.h"
 
 ESecurityProcessRegisterResult FSecurityProcessRegistry::Register(
 	const FSecurityProcessInstanceKey& Key,

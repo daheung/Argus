@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/GraphCompiler.cpp for new code.
 #include "GraphCompiler.h"
 
 namespace Argus::Graph

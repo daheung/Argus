@@ -22,12 +22,14 @@ namespace Argus::Agent
 		ELogReadResult Next();
 		bool FindAppendPosition();
 
+		int64 GetCreatedAt() const { return CreatedAt; }
 		int64 GetPosition() const { return Position; }
 		uint64 GetSequence() const { return Sequence; }
 		const std::vector<uint8>& GetRecord() const { return Record; }
 
 	private:
 		FILE* File = nullptr;
+		int64 CreatedAt = 0;
 		int64 Length = 0;
 		int64 Position = 0;
 		uint64 Sequence = 0;

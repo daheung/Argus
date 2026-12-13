@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/Graph.h for new code.
 #pragma once
 
 #include "Kernel/Public/Misc/KernelTypes.h"
@@ -27,7 +28,7 @@ struct TIsTriviallyRelocatable<Argus::Graph::FPGraphNode>
 
 namespace Argus::Graph
 {
-    class FPGraph
+    class DEPRECATED("Use Agent/Public/PGraph/Graph.h for new code.") FPGraph
     {
         friend class FPGraphCompiler;
 

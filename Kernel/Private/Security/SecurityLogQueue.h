@@ -5,7 +5,7 @@
 #include "Kernel/Public/Containers/KrnlContainerLock.h"
 #include "Kernel/Public/Containers/KrnlQueueTiming.h"
 #include "Kernel/Public/Containers/KrnlSpscCircularQueue.h"
-#include "Kernel/Private/Security/새 폴더/SecurityStorageTypes.h"
+#include "Kernel/Private/Security/SecurityStorageTypes.h"
 
 enum class ESecurityLogFlags : uint32
 {

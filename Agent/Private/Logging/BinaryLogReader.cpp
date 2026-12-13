@@ -63,6 +63,11 @@ namespace Argus::Agent
 			using E = ELogEventType;
 			switch (Header.EventType)
 			{
+			case E::ImageLoad:
+				return ValidatePayload<FImageLoadLogRecord>(Data, End, {&FImageLoadLogRecord::Image});
+			case E::ThreadCreate:
+			case E::ThreadExit:
+				return ValidatePayload<FThreadLogRecord>(Data, End);
 			case E::ProcessCreate:
 			case E::ProcessLifecycle:
 			case E::ProcessDenied:
@@ -105,8 +110,9 @@ namespace Argus::Agent
 			return false;
 		}
 		FLogFileHeader Header{};
-		return std::fread(&Header, 1, sizeof(Header), File) == sizeof(Header) &&
-			Header.Magic == LogMagic && Header.MajorVersion == 1 && Header.MinorVersion == 0 &&
+		if (std::fread(&Header, 1, sizeof(Header), File) != sizeof(Header)) return false;
+		CreatedAt = Header.CreatedAt;
+		return Header.Magic == LogMagic && Header.MajorVersion == 1 && Header.MinorVersion == 0 &&
 			Header.HeaderBytes == sizeof(Header) && Header.Flags == 0;
 	}
 

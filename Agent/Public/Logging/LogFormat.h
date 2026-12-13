@@ -30,7 +30,10 @@ namespace Argus::Agent
 		FileRead = 31,
 		FileWrite = 32,
 		FileCleanup = 33,
-		FileClose = 34
+		FileClose = 34,
+		ImageLoad = 40,
+		ThreadCreate = 41,
+		ThreadExit = 42
 	};
 
 #pragma pack(push, 1)

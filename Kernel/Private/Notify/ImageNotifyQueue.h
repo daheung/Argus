@@ -10,7 +10,7 @@
 class FImageNotifyQueue
 {
 public:
-	explicit FImageNotifyQueue(uint32 Tag) noexcept
+	FORCEINLINE explicit FImageNotifyQueue(uint32 Tag) noexcept
 		: ImageNotifyInfos(Tag)
 		, bInitSucceed(0)
 		, TryRestoreCount(0)
@@ -92,12 +92,10 @@ private:
 	}
 
 public:
-	//static constexpr uint16 ImageNotifyMaxFileNameBytes = Argus::Notify::ImageNotifyMaxFileNameBytes;
 	static constexpr uint16 ImageNotifyMaxInfos = 2048;
 	static constexpr uint16 TryMaxRestoreCount = 3;
 
 private:
-	//TKrnlArray<EPoolType::Paged, Argus::Notify::FImageNotifyInfo> ImageNotifyInfos;
 	TSpscCircularQueue<EPoolType::Paged, Argus::Notify::FImageNotifyInfo> ImageNotifyInfos;
 	EX_PUSH_LOCK ImageNotifyInfosLock;
 	uint64 DroppedImageNotifyCount = 0;

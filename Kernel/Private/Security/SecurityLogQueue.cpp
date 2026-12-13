@@ -1,4 +1,4 @@
-#include "Kernel/Private/Security/새 폴더/SecurityLogQueue.h"
+#include "Kernel/Private/Security/SecurityLogQueue.h"
 
 namespace
 {

@@ -3,9 +3,9 @@
 #include "Kernel/Public/Misc/KernelDefines.h"
 #include "Kernel/Private/Protection/Rule.h"
 #include "SecurityProcessRules.h"
-#include "Kernel/Private/Security/새 폴더/SecurityStorageTypes.h"
-#include "Kernel/Private/Security/새 폴더/SecurityLogQueue.h"
-#include "Kernel/Private/Security/새 폴더/SecurityProcessRegistry.h"
+#include "Kernel/Private/Security/SecurityStorageTypes.h"
+#include "Kernel/Private/Security/SecurityLogQueue.h"
+#include "Kernel/Private/Security/SecurityProcessRegistry.h"
 #include "Kernel/Private/Security/SecurityImageRules.h"
 
 enum class ESecurityTargetKind : uint8
@@ -72,32 +72,6 @@ struct FSecurityFileOpenView
 	PCUNICODE_STRING NormalizedPath = nullptr; // Borrowed; may be unavailable.
 	ACCESS_MASK DesiredAccess = 0;
 	bool bPathAvailable = false;
-};
-
-// Indexes are meaningful only together with PolicyGeneration. The audit
-// consumer must retain that generation's ID catalog or copy stable IDs.
-struct FSecurityRuleReference
-{
-	uint32 PolicyIndex = 0;
-	uint32 RuleIndex = 0;
-	bool bAuditOnly = false;
-};
-
-inline constexpr uint32 MaxRecordedSecurityRules = 8;
-
-struct FSecurityDecision
-{
-	ESecurityPolicyMatch Match = ESecurityPolicyMatch::NotEvaluated;
-	ESecurityDecisionEffect Effect = ESecurityDecisionEffect::NoChange;
-	ACCESS_MASK RightsToRemove = 0;
-	uint64 PolicyGeneration = 0;
-	uint32 ReasonCode = 0;
-
-	// Every matching rule affects the decision. Only the first bounded set is
-	// copied into the record; TotalMatchedRules exposes audit truncation.
-	uint32 TotalMatchedRules = 0;
-	uint32 RecordedRules = 0;
-	FSecurityRuleReference Rules[MaxRecordedSecurityRules]{};
 };
 
 class FSecurityManager

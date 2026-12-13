@@ -1,4 +1,4 @@
-#include "Kernel/Private/Security/새 폴더/SecurityManager.h"
+#include "Kernel/Private/Security/SecurityManager.h"
 #include "Kernel/Private/DriverContext.h"
 #include "Kernel/Private/Logging.h"
 #include "Kernel/Public/Containers/KrnlMemory.h"

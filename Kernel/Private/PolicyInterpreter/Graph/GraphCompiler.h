@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/GraphCompiler.h for new code.
 #pragma once
 
 #include "Kernel/Public/Misc/KernelTypes.h"
@@ -23,7 +24,7 @@ namespace Argus::Graph
         PostOrder
     };
 
-    class FPGraphCompiler
+    class DEPRECATED("Use Agent/Public/PGraph/GraphCompiler.h for new code.") FPGraphCompiler
     {
     public:
         // Bounds also limit compilation work and temporary nonpaged allocations.

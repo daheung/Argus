@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/GraphNodeTypes.h for new code.
 #pragma once
 
 #include "Core/Public/Templates/TypeTraits.h"

@@ -190,7 +190,7 @@ ALE의 연결·수신 허가·수신 대기 단계에서는 로컬 애플리케�
 
 ## 11. 프로세스 정보와 이종 로그 저장 설계
 
-타입은 `Kernel/Private/Security/새 폴더/SecurityStorageTypes.h`에 둔다. 이 헤더는 **메모리 내 계약**이다. 구조체 전체를 IOCTL 바이트로 복사하거나 디스크에 그대로 쓰는 wire 포맷이 아니다. `FSecurityManager`는 `FSecurityProcessRegistry`와 `FSecurityLogContainer`를 직접 소유한다. 전자는 보호 대상으로 선택된 프로세스의 `FSecurityProcess` 식별 정보만, 후자는 감사·탐지 기록을 함께 담는 큐 하나를 관리한다. `ProcessLifecycle` 큐는 두지 않는다. 접근 정책 정의와 프로세스 인스턴스별 정책 연결은 별도 저장소의 책임이지만 아직 구현되지 않았다. 현재 Manager의 선택된 인스턴스 등록 API는 드라이버 콜백·Agent IOCTL에 연결되지 않았다.
+타입은 `Kernel/Private/Security/SecurityStorageTypes.h`에 둔다. 이 헤더는 **메모리 내 계약**이다. 구조체 전체를 IOCTL 바이트로 복사하거나 디스크에 그대로 쓰는 wire 포맷이 아니다. `FSecurityManager`는 `FSecurityProcessRegistry`와 `FSecurityLogContainer`를 직접 소유한다. 전자는 보호 대상으로 선택된 프로세스의 `FSecurityProcess` 식별 정보만, 후자는 감사·탐지 기록을 함께 담는 큐 하나를 관리한다. `ProcessLifecycle` 큐는 두지 않는다. 접근 정책 정의와 프로세스 인스턴스별 정책 연결은 별도 저장소의 책임이지만 아직 구현되지 않았다. 현재 Manager의 선택된 인스턴스 등록 API는 드라이버 콜백·Agent IOCTL에 연결되지 않았다.
 
 ### 저장소와 수명
 

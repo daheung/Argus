@@ -6,7 +6,7 @@
 #include "Kernel/Private/Notify/RegistryNotifyQueue.h"
 #include "Kernel/Private/Notify/ObjectOperationNotifyQueue.h"
 #include "Kernel/Private/Minifilter/Minifilter.h"
-#include "Kernel/Private/Security/새 폴더/SecurityManager.h"
+#include "Kernel/Private/Security/SecurityManager.h"
 #include "Kernel/Private/Protection/AgentState.h"
 #include "Kernel/Private/Callback/ProcessCallback.h"
 #include "Kernel/Private/Callback/ObjectCallback.h"

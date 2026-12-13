@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/GraphExecutionContext.h for new code.
 #pragma once
 
 #include "Kernel/Public/Misc/KernelTypes.h"
@@ -25,7 +26,7 @@ namespace Argus::Graph
      *
      * @warning Value storage and layout initialization are not implemented yet.
      */
-    class FPExecutableGraphContext
+    class DEPRECATED("Use Agent/Public/PGraph/GraphExecutionContext.h for new code.") FPExecutableGraphContext
     {
         friend class FPGraphCompiler;
 

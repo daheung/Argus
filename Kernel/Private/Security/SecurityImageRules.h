@@ -1,15 +1,11 @@
 #pragma once
-
+#include "Core/Public/DeviceControl/Protocols/RegisterImageRuleProtocol.h"
 #include "Kernel/Public/Containers/KrnlContainerForward.h"
 #include "Kernel/Public/Containers/KrnlArray.h"
 #include "Kernel/Public/Containers/KrnlString.h"
 #include "Kernel/Public/Containers/KrnlSmartPointer.h"
 #include "Kernel/Public/Containers/KrnlContainerLock.h"
 #include "Kernel/Private/Security/SecurityTypes.h"
-
-
-
-#include "Core/Public/DeviceControl/Protocols/RegisterImageRuleProtocol.h"
 
 /**
  * @brief Tracks enforcement for one generation of an image rule.
@@ -22,10 +18,13 @@ struct FSecurityImageRuleExecutionState
     {
         /** No failure has been recorded at this APC stage. */
         None,
+        
         /** Allocation of the APC context failed. */
         ApcAllocation,
+        
         /** Insertion into the target thread's APC queue failed. */
         ApcInsertion,
+        
         /** The unmap call returned a failure status. */
         Unmap,
     };
@@ -157,7 +156,7 @@ public:
     bool bVerifyContentsIfUntrusted;
 
 public:
-    FSecurityImageRule() noexcept
+    FORCEINLINE FSecurityImageRule() noexcept
         : Actor(nullptr)
         , Image()
         , ImageScope(ESecurityImageMatchScope::MatchNone)
@@ -230,7 +229,8 @@ public:
 
 public:
     FORCEINLINE FSecurityImageRules(uint32 PoolTag, FSecurityImageRulesExecutionState& InExecutionStates) noexcept
-        : Rules(PoolTag), ExecutionStates(InExecutionStates)
+        : Rules(PoolTag)
+        , ExecutionStates(InExecutionStates)
     {
     }
 
@@ -267,7 +267,6 @@ public:
         return false;
     }
 
-    //NODISCARD FSecuriy
 public:
     NODISCARD FORCEINLINE const FLock& GetLock() const noexcept
     {

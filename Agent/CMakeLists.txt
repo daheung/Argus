@@ -42,6 +42,7 @@ add_executable(ArgusAgentLogTests EXCLUDE_FROM_ALL
     Private/Minifilter/FileEvents.cpp
     Private/Minifilter/FileLogWorker.cpp
     Private/Notify/ObjectEvents.cpp
+    Private/Notify/ImageThreadEvents.cpp
     Private/Notify/ProcessEvents.cpp
     Private/Notify/RegistryEvents.cpp
 )

@@ -1,3 +1,4 @@
+// DEPRECATED: Use Agent/Public/PGraph/GraphNodeFunction.h for new code.
 #pragma once
 
 #include "Kernel/Public/Misc/KernelTypes.h"
