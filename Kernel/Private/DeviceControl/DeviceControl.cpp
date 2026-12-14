@@ -1432,28 +1432,13 @@ namespace
             (static_cast<uint16>(Request->TrustSet) & ~static_cast<uint16>(ESecurityImageTrustSet::TrustAll)))
             return STATUS_INVALID_PARAMETER;
 
-        switch (Request->Scope)
-        {
-        case ESecurityImageMatchScope::MatchAny:
-            if (Bytes || Request->Actor.Kind != EProcessSelector::Instance) return STATUS_INVALID_PARAMETER;
-            break;
-        case ESecurityImageMatchScope::MatchFileOnly:
-        case ESecurityImageMatchScope::MatchDirectoryTree:
-            if (!Bytes) return STATUS_INVALID_PARAMETER;
-            break;
-        default:
+        const auto* Path = reinterpret_cast<const WCHAR*>(Request + 1);
+        const int32 Chars = static_cast<int32>(Bytes / sizeof(WCHAR));
+        if (!IsValidImageRuleScope(Request->Scope, Request->Actor.Kind == EProcessSelector::Instance, Path, Chars))
             return STATUS_INVALID_PARAMETER;
-        }
 
         FSecurityImageRule Rule;
-        if (Bytes)
-        {
-            const auto* Path = reinterpret_cast<const WCHAR*>(Request + 1);
-            const int32 Chars = static_cast<int32>(Bytes / sizeof(WCHAR));
-            for (int32 Index = 0; Index < Chars; ++Index)
-                if (!Path[Index]) return STATUS_INVALID_PARAMETER;
-            if (!Rule.Image.InitializeWithLength(Path, Chars)) return STATUS_INSUFFICIENT_RESOURCES;
-        }
+        if (Chars && !Rule.Image.InitializeWithLength(Path, Chars)) return STATUS_INSUFFICIENT_RESOURCES;
         FProcessRuleEndpoint Actor;
         if (!Actor.Acquire(Request->Actor)) return STATUS_NOT_FOUND;
         Rule.Actor = Actor.Process;

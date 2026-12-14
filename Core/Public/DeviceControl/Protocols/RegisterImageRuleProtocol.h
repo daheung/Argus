@@ -4,10 +4,24 @@
 
 enum class ESecurityImageMatchScope : uint32
 {
+    // Never matches. Invalid for registration regardless of actor or path.
     MatchNone,
+
+    // Optional actor. Requires a nonempty path and an exact case-insensitive match.
     MatchFileOnly,
+
+    // Optional actor. Requires a nonempty directory path. Matches descendants only, ignoring case.
     MatchDirectoryTree,
+
+    // Optional actor. Compares the nonempty rule text with the full path or the final file name, ignoring case.
     MatchAny,
+
+    // Requires a specific actor and an empty rule path. Matches every image in that process.
+    MatchAll,
+
+    // Optional actor. Matches the complete file name including its extension, ignoring case.
+    // Registration rejects empty names, path separators and colons.
+    MatchFileNameOnly,
 };
 
 // A zero mask keeps the rule active without granting any signing-level exemptions.
@@ -36,7 +50,34 @@ NODISCARD FORCEINLINE constexpr ESecurityImageTrustSet operator&(ESecurityImageT
 
 namespace Argus::DeviceControl
 {
-    // Followed by ImagePathBytes of UTF-16 path data without a terminator.
+    constexpr bool IsValidImageRuleScope(ESecurityImageMatchScope Scope, bool bHasActor,
+        const WIDECHAR* Path, uint32 Chars) noexcept
+    {
+        if (Chars && !Path) return false;
+        for (uint32 Index = 0; Index < Chars; ++Index)
+        {
+            const WIDECHAR Ch = Path[Index];
+            if (!Ch) return false;
+            if (Scope == ESecurityImageMatchScope::MatchFileNameOnly &&
+                (Ch == L'\\' || Ch == L'/' || Ch == L':')) return false;
+        }
+
+        switch (Scope)
+        {
+        case ESecurityImageMatchScope::MatchFileOnly:
+        case ESecurityImageMatchScope::MatchFileNameOnly:
+        case ESecurityImageMatchScope::MatchDirectoryTree:
+        case ESecurityImageMatchScope::MatchAny:
+            return Chars != 0;
+        case ESecurityImageMatchScope::MatchAll:
+            return bHasActor && Chars == 0;
+        default:
+            return false;
+        }
+    }
+
+    // ImagePathBytes counts UTF-16 bytes after this header, excluding the terminator.
+    // The scope selects a path, a file name or an empty payload for MatchAll.
     struct FRegisterImageRule
     {
         static constexpr uint32 CurrentVersion = 1;

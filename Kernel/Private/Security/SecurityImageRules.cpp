@@ -9,16 +9,9 @@ namespace
             return false;
         }
 
-        switch (Rule.ImageScope)
-        {
-        case ESecurityImageMatchScope::MatchAny:
-            return Rule.Actor != nullptr && Rule.Image.Len() == 0;
-        case ESecurityImageMatchScope::MatchFileOnly:
-        case ESecurityImageMatchScope::MatchDirectoryTree:
-            return Rule.Image.Len() > 0;
-        default:
-            return false;
-        }
+        const auto Path = Rule.Image.AsView();
+        return Argus::DeviceControl::IsValidImageRuleScope(
+            Rule.ImageScope, Rule.Actor != nullptr, Path.GetData(), Path.Len());
     }
 }
 
@@ -90,16 +83,51 @@ bool FSecurityImageRule::Match(PEPROCESS Process, FStringView ImagePath) const n
     }
 
     const FStringView Path = Image.AsView();
+    if (ImageScope == ESecurityImageMatchScope::MatchAll)
+    {
+        return Actor != nullptr && Path.IsEmpty();
+    }
+    if (Path.IsEmpty())
+    {
+        return false;
+    }
+
+    const auto MatchFileOnly = [&]() noexcept -> bool
+    {
+        return ImagePath.Equals(Path, ESearchCase::IgnoreCase);
+    };
+    const auto MatchFileNameOnly = [&]() noexcept -> bool
+    {
+        FStringView FileName = ImagePath;
+        FStringView Suffix;
+        if (ImagePath.Split(L"\\", nullptr, &Suffix, ESearchCase::CaseSecsitive, ESearchDir::FromEnd))
+        {
+            FileName = Suffix;
+        }
+        if (FileName.Split(L"/", nullptr, &Suffix, ESearchCase::CaseSecsitive, ESearchDir::FromEnd))
+        {
+            FileName = Suffix;
+        }
+
+        return FileName.Equals(Path, ESearchCase::IgnoreCase);
+    };
+    const auto MatchDirectoryTree = [&]() noexcept -> bool
+    {
+        return ImagePath.Len() > Path.Len() &&
+            ImagePath.StartsWith(Path, ESearchCase::IgnoreCase) &&
+            (Path[Path.Len() - 1] == L'\\' || ImagePath[Path.Len()] == L'\\');
+    };
+
     switch (ImageScope)
     {
     case ESecurityImageMatchScope::MatchAny:
-        return Actor != nullptr && Path.IsEmpty();
+        return MatchFileOnly() || MatchFileNameOnly();
     case ESecurityImageMatchScope::MatchFileOnly:
-        return !Path.IsEmpty() && ImagePath.Equals(Path, ESearchCase::IgnoreCase);
+        return MatchFileOnly();
+    case ESecurityImageMatchScope::MatchFileNameOnly:
+        return MatchFileNameOnly();
     case ESecurityImageMatchScope::MatchDirectoryTree:
-        return !Path.IsEmpty() && ImagePath.Len() > Path.Len() &&
-            ImagePath.StartsWith(Path, ESearchCase::IgnoreCase) &&
-            (Path[Path.Len() - 1] == L'\\' || ImagePath[Path.Len()] == L'\\');
+        return MatchDirectoryTree();
     default:
         return false;
     }

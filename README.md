@@ -2,7 +2,15 @@
 
 Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동을 기록하는 안티치트 프로젝트입니다. 커널 드라이버인 `ArgusKernel`은 접근 요청을 검사하고 이벤트를 수집합니다. 사용자 모드에서 실행되는 `ArgusAgent`는 보호할 게임 인스턴스를 찾아 드라이버에 등록하고, 수집한 이벤트를 로그에 기록합니다.
 
-현재 프로젝트 버전은 **1.6.6**입니다.
+현재 프로젝트 버전은 **1.6.8**입니다.
+
+## 실행 환경
+
+- OS : Windows 10 22H2(빌드 19045) 이상 또는 **Windows 11 (recommendation)**
+- Architecture : **x64 전용** (x86 및 ARM64 미지원)
+- Secure Boot : **Disabled**
+
+현재 Argus의 주 개발 및 검증 환경은 **Windows 11 24H2 x64**입니다.
 
 ## Features
 
@@ -12,7 +20,7 @@ Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동�
 | 핸들 접근 제한 | 보호 대상 프로세스나 그 스레드의 핸들을 생성·복제할 때 드라이버가 보호 규칙에 따라 요청 권한을 줄입니다. 프로세스 핸들에서는 프로세스 종료·메모리 쓰기·스레드 생성 권한 등을, 스레드 핸들에서는 스레드 종료·일시 중단·재개·실행 컨텍스트 변경 권한 등을 제거합니다. |
 | 프로세스 격리 | 격리 대상으로 등록한 프로세스에 자식 프로세스 생성 제한을 설정하면 드라이버가 해당 프로세스의 자식 생성 요청을 거부합니다. |
 | 프로세스 생성 탐지 | 드라이버는 실행 파일 경로와 명령줄을 내장 Sigma 규칙과 대조합니다. 처음 일치한 규칙의 인덱스를 커널 로그에 남기고 생성 이벤트에 탐지 결과를 표시합니다. |
-| 이미지 로드 보호 | 보호 대상에 로드되는 이미지의 서명 신뢰 수준을 확인합니다. Agent는 모든 프로세스에 적용되는 테스트 DLL 경로(`C:\ArgusTest\probe_dll.dll`)도 등록하며, 드라이버는 이 경로와 일치하는 이미지가 로드되면 매핑 해제를 시도합니다. |
+| 이미지 로드 보호 | 드라이버는 이미지 규칙에 일치하는 이미지의 서명 신뢰 수준을 확인합니다. Agent는 시작할 때 모든 프로세스에 적용되는 파일명 테스트 규칙(`MatchFileNameOnly`)을 등록합니다. 드라이버는 폴더와 관계없이 파일명이 `probe_dll.dll`과 일치하면 매핑 해제를 시도합니다. 대소문자는 구분하지 않습니다. |
 | 이벤트 수집 및 감사 로그 | 드라이버는 프로세스와 스레드의 생성·종료, 이미지 로드, 핸들 작업, 레지스트리 작업 및 파일 작업을 수집합니다. Agent가 기록한 이벤트는 테스트 VM의 `%ProgramData%\Argus\Agent.log`에서 확인할 수 있습니다. |
 
 구현 세부 사항은 [접근 정책 설계](Docs/SECURITY_MANAGER_DESIGN.md)와 [이미지 보호 설계 및 트러블슈팅](Docs/IMAGE_PROTECTION_DESIGN.md)을 참고하세요.
@@ -59,7 +67,7 @@ Visual Studio 2022의 Community, Professional, Enterprise 에디션 모두 같�
    cmake --build --preset release --target ArgusMsi
    ```
 
-   `Argus-1.6.6-x64.msi`는 `.build/windows-msvc-x64/Msi/Release`와 `.build/windows-msvc-x64/Bundle/Release`에 생성됩니다.
+   `Argus-1.6.8-x64.msi`는 `.build/windows-msvc-x64/Msi/Release`와 `.build/windows-msvc-x64/Bundle/Release`에 생성됩니다.
 
 ---
 

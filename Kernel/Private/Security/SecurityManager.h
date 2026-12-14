@@ -260,8 +260,17 @@ public:
 		return static_cast<uint32>(INDEX_NONE);
 	}
 
-	NODISCARD static NTSTATUS ShouldAllowProcess(PEPROCESS Process);
-
+	/**
+	 * @brief Check whether process rules should skip handle rights reduction.
+	 * @param HandleOwner Process that owns or receives the handle (the destination for duplication).
+	 * @param TargetProcess Process referenced by the handle or owning the referenced thread.
+	 * @return STATUS_SUCCESS for the same process instance, a fully protected owner
+	 *         (PsProtectedTypeProtected), or an owner with a higher protection type.
+	 *         STATUS_INVALID_PARAMETER if either process is null. STATUS_ACCESS_DENIED
+	 *         means the caller may apply the rule masks, not that the handle request failed.
+	 * @note Used for new and duplicated handles and existing process handles.
+	 *       The callback handles Agent targets separately before this check.
+	 */
 	NODISCARD static NTSTATUS ShouldAllowProcessAccess(PEPROCESS HandleOwner, PEPROCESS TargetProcess);
 
 private:
@@ -286,8 +295,8 @@ private:
 	 * @param InOptTargetProcess Process the handle must refer to, or nullptr for any other process.
 	 * @param RightsToRemove Access bits to clear from each matching handle's granted rights.
 	 * @pre At least one process argument must be supplied. A null HandleOwner requires PASSIVE_LEVEL.
-	 * @details Skips handles identified as kernel handles, handles to the owner itself, and
-	 *          owner-target pairs exempted by ShouldAllowProcessAccess.
+	 * @details Skips kernel handles and pairs exempted by ShouldAllowProcessAccess,
+	 *          including handles to the owner itself.
 	 * @return STATUS_INVALID_PARAMETER if both process arguments are null, or the initialization
 	 *         error if the owner list cannot be prepared. Once scanning begins, returns the first
 	 *         enumeration or reduction failure across owners, or STATUS_SUCCESS if none occurs

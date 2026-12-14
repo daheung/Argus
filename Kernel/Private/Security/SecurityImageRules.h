@@ -165,6 +165,24 @@ public:
     {
     }
 
+    /**
+     * @brief Checks whether this rule applies to an image load before trust evaluation.
+     *
+     * @param Process Process loading the image. A non-null Actor must match this instance.
+     * @param ImagePath Path reported for the loaded image, compared case-insensitively.
+     * @return True if both the actor and scope conditions match. A match alone does not
+     *         determine whether the image is blocked.
+     *
+     * Path-based scopes require a nonempty rule path (Image). A null Actor selects
+     * all processes for these scopes.
+     * - MatchFileOnly requires an exact path match.
+     * - MatchFileNameOnly matches the final path component including its extension.
+     * - MatchDirectoryTree matches descendants at a backslash boundary, excluding Image itself.
+     * - MatchAny compares the same rule text against the full path and the final file name.
+     *   Either exact match is sufficient. Use MatchDirectoryTree to match descendants.
+     * - MatchAll requires a specific Actor and an empty Image. It ignores ImagePath.
+     * - MatchNone and unknown scopes never match.
+     */
     NODISCARD bool Match(PEPROCESS Process, FStringView ImagePath) const noexcept;
 };
 

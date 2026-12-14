@@ -501,9 +501,8 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 
 			if (ObjectType == *PsProcessType)
 			{
-				const bool bIsTargetItself = Object == LocalOwner;
 				const bool bIsSpecifiedTargetMismatch = LocalTargetProcess != nullptr && Object != LocalTargetProcess;
-				if (bIsTargetItself || bIsSpecifiedTargetMismatch)
+				if (bIsSpecifiedTargetMismatch)
 				{
 					// Keep iteration.
 					return false;
@@ -966,24 +965,6 @@ NODISCARD NTSTATUS FSecurityManager::ApplyImageProtectionsImpl(PEPROCESS Process
 //	return STATUS_PENDING;
 //}
 
-NODISCARD NTSTATUS FSecurityManager::ShouldAllowProcess(PEPROCESS Process)
-{
-	if (Process == nullptr)
-	{
-		return STATUS_INVALID_PARAMETER;
-	}
-
-	auto CallerProtection = PsGetProcessProtection(Process);
-	
-	const bool bIsCallerProtected = CallerProtection.Type == PsProtectedTypeProtected;
-	if (!bIsCallerProtected)
-	{
-		return STATUS_ACCESS_DENIED;
-	}
-
-	return STATUS_SUCCESS;
-}
-
 NODISCARD NTSTATUS FSecurityManager::ShouldAllowProcessAccess(PEPROCESS HandleOwner, PEPROCESS TargetProcess)
 {
 	if (HandleOwner == nullptr)
@@ -993,6 +974,12 @@ NODISCARD NTSTATUS FSecurityManager::ShouldAllowProcessAccess(PEPROCESS HandleOw
 	if (TargetProcess == nullptr)
 	{
 		return STATUS_INVALID_PARAMETER;
+	}
+
+	const bool bIsTargetItself = HandleOwner == TargetProcess;
+	if (bIsTargetItself)
+	{
+		return STATUS_SUCCESS;
 	}
 
 	auto CallerProtection = PsGetProcessProtection(HandleOwner);

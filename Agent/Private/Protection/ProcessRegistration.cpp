@@ -79,38 +79,24 @@ namespace Argus::Agent
 
 	void RegisterTestImageRule(HANDLE Device)
 	{
-		constexpr wchar_t TestDllPath[] = LR"(C:\ArgusTest\probe_dll.dll)";
-		const wchar_t Drive[] = {TestDllPath[0], L':', L'\0'};
-		std::vector<wchar_t> Target(32768);
-		if (!QueryDosDeviceW(Drive, Target.data(), static_cast<DWORD>(Target.size())))
-		{
-			Log(stderr, 0, "ERROR", "image.test_path_failed", "path=\"%ls\" win32=%lu", TestDllPath, GetLastError());
-			return;
-		}
-		// The image callback reports a native device path. The first DOS mapping is current.
-		std::wstring Path(Target.data());
-		Path += TestDllPath + 2;
-		if (Path.size() > UINT16_MAX / sizeof(wchar_t))
-		{
-			Log(stderr, 0, "ERROR", "image.test_path_failed", "path=\"%ls\" reason=path_too_long", TestDllPath);
-			return;
-		}
+		constexpr wchar_t TestDllName[] = L"probe_dll.dll";
+		constexpr uint32 NameBytes = sizeof(TestDllName) - sizeof(wchar_t);
 		Argus::DeviceControl::FRegisterImageRule Rule{};
 		Rule.Actor = {EProcessSelector::Any, 0, 0};
-		Rule.Scope = ESecurityImageMatchScope::MatchFileOnly;
+		Rule.Scope = ESecurityImageMatchScope::MatchFileNameOnly;
 		Rule.TrustSet = ESecurityImageTrustSet::TrustNone;
-		Rule.ImagePathBytes = static_cast<uint32>(Path.size() * sizeof(wchar_t));
-		std::vector<uint8> Request(sizeof(Rule) + Rule.ImagePathBytes);
-		std::memcpy(Request.data(), &Rule, sizeof(Rule));
-		std::memcpy(Request.data() + sizeof(Rule), Path.data(), Rule.ImagePathBytes);
+		Rule.ImagePathBytes = NameBytes;
+		uint8 Request[sizeof(Rule) + NameBytes];
+		std::memcpy(Request, &Rule, sizeof(Rule));
+		std::memcpy(Request + sizeof(Rule), TestDllName, NameBytes);
 		DWORD BytesReturned = 0;
 		if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeRegisterImageRule,
-			Request.data(), static_cast<DWORD>(Request.size()), nullptr, 0, &BytesReturned, nullptr))
+			Request, sizeof(Request), nullptr, 0, &BytesReturned, nullptr))
 		{
-			Log(stderr, 0, "ERROR", "image.rule_register_failed", "actor=any path=\"%ls\" win32=%lu", Path.c_str(), GetLastError());
+			Log(stderr, 0, "ERROR", "image.rule_register_failed", "actor=any filename=\"%ls\" win32=%lu", TestDllName, GetLastError());
 			return;
 		}
-		Log(stdout, 0, "INFO", "image.test_rule_registered", "actor=any path=\"%ls\"", Path.c_str());
+		Log(stdout, 0, "INFO", "image.test_rule_registered", "actor=any filename=\"%ls\"", TestDllName);
 	}
 
 	void RegisterAndTrackProtectedProcess(HANDLE Device, FProtectedProcessMap& Processes,
@@ -120,18 +106,6 @@ namespace Argus::Agent
 		if (Result == ERegisterProtectedResult::Failed)
 			return;
 		Processes.insert_or_assign(Pid, FTrackedProtectedProcess{CreatedAt, ParentPid});
-		Argus::DeviceControl::FRegisterImageRule ImageRule{};
-		ImageRule.Actor = {EProcessSelector::Instance, Pid, CreatedAt};
-		ImageRule.Scope = ESecurityImageMatchScope::MatchAny;
-		ImageRule.TrustSet = ESecurityImageTrustSet::TrustMicrosoft | ESecurityImageTrustSet::TrustWindows |
-			ESecurityImageTrustSet::TrustWindowsTCB;
-		ImageRule.VerifyContentsIfUntrusted = 1;
-		DWORD BytesReturned = 0;
-		if (!DeviceIoControl(Device, Argus::DeviceControl::IoctlCodeRegisterImageRule,
-			&ImageRule, sizeof(ImageRule), nullptr, 0, &BytesReturned, nullptr))
-		{
-			Log(stderr, 0, "ERROR", "image.rule_register_failed", "pid=%u win32=%lu", Pid, GetLastError());
-		}
 		if (Result == ERegisterProtectedResult::Registered)
 			Log(stdout, 0, "INFO", "process.register", "role=protected pid=%u parent=%u image=\"%ls\"", Pid, ParentPid, ProtectedExecutableName);
 	}
