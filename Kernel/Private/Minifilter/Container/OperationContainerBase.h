@@ -37,7 +37,18 @@ public:
 	FORCEINLINE bool Push(DescriptorType&& Descriptor)
 	{
 		FWriteGuard Guard(Lock);
-		return bInitialized && Container.Push(MoveTempIfPossible(Descriptor)) != INDEX_NONE;
+		if (!bInitialized || Container.Push(MoveTempIfPossible(Descriptor)) == INDEX_NONE)
+		{
+			++DroppedCount;
+			return false;
+		}
+		return true;
+	}
+
+	NODISCARD uint64 GetDroppedCount() const noexcept
+	{
+		FReadGuard Guard(Lock);
+		return DroppedCount;
 	}
 
 	NODISCARD bool TryPop(DescriptorType& OutDescriptor) noexcept
@@ -132,5 +143,6 @@ private:
 
 	mutable FLockType Lock;
 	TQueue Container;
+	uint64 DroppedCount = 0;
 	bool bInitialized = false;
 };

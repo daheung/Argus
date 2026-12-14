@@ -56,7 +56,7 @@ namespace Argus::Agent
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 6;
-	constexpr uint32 AgentPatchVersion = 1;
+	constexpr uint32 AgentPatchVersion = 2;
 	bool IsStopRequested(HANDLE StopEvent) noexcept
 	{
 		return HasServiceLogFailed() || (StopEvent != nullptr && WaitForSingleObject(StopEvent, 0) == WAIT_OBJECT_0);
