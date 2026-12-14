@@ -2,7 +2,7 @@
 
 Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동을 기록하는 안티치트 프로젝트입니다. 커널 드라이버인 `ArgusKernel`은 접근 요청을 검사하고 이벤트를 수집합니다. 사용자 모드에서 실행되는 `ArgusAgent`는 보호할 게임 인스턴스를 찾아 드라이버에 등록하고, 수집한 이벤트를 로그에 기록합니다.
 
-현재 프로젝트 버전은 **1.6.3**입니다.
+현재 프로젝트 버전은 **1.6.4**입니다.
 
 ## Features
 
@@ -21,7 +21,17 @@ Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동�
 
 ## 1. Quick Start
 
-Visual Studio 2022의 Community, Professional, Enterprise 에디션 모두 같은 `windows-msvc-x64` 프리셋을 사용합니다. C++ 빌드 도구와 WDK를 설치하면 CMake가 처음 구성할 때 Visual Studio 2022 설치 경로를 자동으로 선택합니다.
+### 필수 설치 항목
+
+- Visual Studio 2022 및 C++ 빌드 도구
+- `MSVC v143 - VS 2022 C++ x64/x86 Spectre-mitigated libs (v14.42-17.12)`
+- `Windows Driver Kit` (WDK)
+- OpenSSL Win64 (테스트 인증서 생성용)
+- WiX Toolset 4.0.5 (MSI 생성용)
+
+### 빌드
+
+Visual Studio 2022의 Community, Professional, Enterprise 에디션 모두 같은 `windows-msvc-x64` 프리셋을 사용합니다. CMake가 처음 구성할 때 Visual Studio 2022 설치 경로를 자동으로 선택합니다.
 
 여러 에디션이 설치된 PC에서 특정 설치본을 선택하려면 아래 구성 명령에 `-DCMAKE_GENERATOR_INSTANCE="<Visual Studio 설치 경로>"`를 추가합니다. 기존 빌드 폴더에 다른 에디션이 설정되어 있다면 먼저 `.build/windows-msvc-x64` 폴더의 이름을 바꾼 뒤 다시 구성합니다.
 
@@ -33,30 +43,31 @@ Visual Studio 2022의 Community, Professional, Enterprise 에디션 모두 같�
    ```
 
    빌드 결과는 `.build/windows-msvc-x64` 아래에 생성됩니다.
-</br>
-2. Build a Release bundle
+
+2. Release 번들을 생성합니다. MSI까지 만들려면 이 단계를 건너뛰고 3단계로 진행해도 됩니다.
 
    ```powershell
    cmake --build --preset release --target ArgusBundle
    ```
 
    Agent, 설치 도우미, 드라이버 패키지와 테스트 인증서는 `.build/windows-msvc-x64/Bundle/Release`에 모입니다.
-</br>
-3. WiX 4.0.5를 설치한 뒤 CMake를 다시 구성하고 Release 빌드를 실행합니다.
+
+3. MSI를 생성합니다.
 
    ```powershell
-   dotnet tool install wix --version 4.0.5 --tool-path .build/wix4-tools
    cmake --preset windows-msvc-x64
-   cmake --build --preset release
+   cmake --build --preset release --target ArgusMsi
    ```
 
-   WiX가 발견되면 Release 빌드에 `ArgusMsi`가 포함됩니다. `Argus-1.6.3-x64.msi`는 `.build/windows-msvc-x64/Msi/Release`와 `.build/windows-msvc-x64/Bundle/Release`에 생성됩니다.
+   `Argus-1.6.4-x64.msi`는 `.build/windows-msvc-x64/Msi/Release`와 `.build/windows-msvc-x64/Bundle/Release`에 생성됩니다.
 
 ---
 
 ## 2. Run the Kernel Driver
 
-Argus 프로젝트는 `.sys` 파일을 직접 실행하지 않고, INF로 설치한 `ArgusKernel` 서비스를 시작해 로드합니다. 현재 [INF 설정 파일](Kernel/ArgusKernel.inf)은 **Windows 11 24H2 이상 x64**를 대상으로 하며 테스트용 altitude를 사용합니다. 다음 절차는 테스트 VM에서 수행합니다.
+테스트 대상은 **Windows 10 22H2(빌드 19045) x64와 Windows 11 x64**입니다. 두 OS에서 같은 Release 번들을 사용합니다. [드라이버 INF](Kernel/ArgusKernel.inf)는 Windows 11 24H2(빌드 26100)부터 `Parameters\Instances`에, 이전 버전에서는 `Instances`에 미니필터를 등록합니다. 현재 altitude는 테스트용입니다.
+
+각 테스트 VM에서 아래 절차를 수행합니다. INF로 설치한 `ArgusKernel` 서비스를 시작하면 드라이버가 로드됩니다.
 
 1. VMWare에서 실행 파일 준비하기
 
@@ -112,10 +123,11 @@ Argus 프로젝트는 `.sys` 파일을 직접 실행하지 않고, INF로 설치
    ```powershell
    sc.exe query ArgusKernel
    fltmc filters
+   fltmc instances -f ArgusKernel
    sc.exe query ArgusAgent
    Get-Content "$env:ProgramData\Argus\Agent.log" -Tail 50
    ```
 
-   `ArgusKernel`의 서비스 상태가 `RUNNING`이고 `fltmc filters`에 이름이 표시되면 드라이버가 로드된 것입니다. Agent 로그는 이벤트 조회 경로를 추가로 확인하는 데 사용합니다. 드라이버 로드와 Minifilter 확인에 관한 명령은 [Microsoft의 Minifilter 테스트 도구 안내](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/development-and-testing-tools)를 참고하십시오.
+   두 서비스가 모두 `RUNNING`인지, `fltmc instances`에 테스트 대상 볼륨이 표시되는지 확인합니다. Agent 로그에서 이벤트 수집 오류도 확인합니다. [Microsoft의 Minifilter 테스트 도구 안내](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/development-and-testing-tools)를 참고하십시오.
 
    MSI를 사용한다면 같은 VM에서 개발용 설치 도우미의 `install` 명령을 함께 실행하지 마십시오. MSI도 드라이버와 Agent 서비스를 수동 시작으로 등록합니다. 드라이버 설치에 재시작이 필요하면 현재 MSI 설치는 실패하고 롤백됩니다.

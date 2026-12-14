@@ -59,7 +59,8 @@ if(NOT DriverSignResult EQUAL 0)
 endif()
 
 execute_process(
-    COMMAND "${ARGUS_INF2CAT_EXE}" "/driver:${ARGUS_PACKAGE_DIR}" /os:10_GE_X64 /uselocaltime
+    COMMAND "${ARGUS_INF2CAT_EXE}" "/driver:${ARGUS_PACKAGE_DIR}"
+        /os:10_VB_X64,10_CO_X64,10_NI_X64,10_GE_X64 /uselocaltime
     RESULT_VARIABLE Inf2CatResult
     OUTPUT_VARIABLE Inf2CatOutput ERROR_VARIABLE Inf2CatError
 )

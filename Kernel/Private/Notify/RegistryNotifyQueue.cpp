@@ -6,6 +6,21 @@ static_assert(sizeof(ULONG_PTR) == sizeof(uint64),
 
 namespace 
 {
+	// The VB target exposes RegNtPreSaveMergedKey but the WDK gates its payload
+	// type on FE. Only use this prefix when the OS supplies that notification.
+#if NTDDI_VERSION < NTDDI_WIN10_FE
+	struct FSaveMergedKeyInformation
+	{
+		PVOID Object;
+		HANDLE FileHandle;
+		PVOID HighKeyObject;
+		PVOID LowKeyObject;
+		PVOID CallContext;
+	};
+#else
+	using FSaveMergedKeyInformation = REG_SAVE_MERGED_KEY_INFORMATION;
+#endif
+
 	// The configuration manager copies a pre-notification's CallContext to the
 	// matching post-notification. Legacy XP create/open classes have no slot.
 	PVOID* GetPreCallContext(REG_NOTIFY_CLASS NotifyClass, void* PreInformation) noexcept
@@ -60,7 +75,7 @@ namespace
 		case RegNtPreQueryKeyName:
 			return &static_cast<PREG_QUERY_KEY_NAME>(PreInformation)->CallContext;
 		case RegNtPreSaveMergedKey:
-			return &static_cast<PREG_SAVE_MERGED_KEY_INFORMATION>(PreInformation)->CallContext;
+			return &static_cast<FSaveMergedKeyInformation*>(PreInformation)->CallContext;
 		default:
 			return nullptr;
 		}

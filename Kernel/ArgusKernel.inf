@@ -1,4 +1,4 @@
-; ArgusKernel minifilter installation for Windows 11 24H2 and later.
+; ArgusKernel minifilter for Windows 10 22H2 and Windows 11 (x64).
 ; TEST ONLY: replace TestAltitude with a Microsoft-assigned altitude before distribution.
 
 [Version]
@@ -6,7 +6,7 @@ Signature   = "$WINDOWS NT$"
 Class       = ActivityMonitor
 ClassGuid   = {b86dff51-a31e-4bac-b3cf-e8cfe75c9fc2}
 Provider    = %ProviderName%
-DriverVer   = 12/14/2026,1.6.3.0
+DriverVer   = 12/14/2026,1.6.4.0
 CatalogFile = ArgusKernel.cat
 PnpLockdown = 1
 
@@ -19,11 +19,12 @@ ArgusKernel.sys = 1,,
 [DestinationDirs]
 ArgusKernel.DriverFiles = 13
 
-[DefaultInstall.NTamd64]
+; Windows 11 24H2 and later require instance settings under Parameters.
+[DefaultInstall.NTamd64.10.0...26100]
 OptionDesc = %ServiceDescription%
 CopyFiles  = ArgusKernel.DriverFiles
 
-[DefaultInstall.NTamd64.Services]
+[DefaultInstall.NTamd64.10.0...26100.Services]
 AddService = %ServiceName%,,ArgusKernel.Service
 
 [ArgusKernel.Service]
@@ -41,6 +42,30 @@ AddReg         = ArgusKernel.AddRegistry
 HKR,"Parameters\Instances","DefaultInstance",0x00000000,%DefaultInstance%
 HKR,"Parameters\Instances\%DefaultInstance%","Altitude",0x00000000,%TestAltitude%
 HKR,"Parameters\Instances\%DefaultInstance%","Flags",0x00010001,0
+
+; Windows 10 22H2 and Windows 11 before 24H2.
+[DefaultInstall.NTamd64]
+OptionDesc = %ServiceDescription%
+CopyFiles  = ArgusKernel.DriverFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = %ServiceName%,,ArgusKernel.DownlevelService
+
+[ArgusKernel.DownlevelService]
+DisplayName    = %ServiceName%
+Description    = %ServiceDescription%
+ServiceBinary  = %13%\ArgusKernel.sys
+ServiceType    = 2
+StartType      = 3
+ErrorControl   = 1
+LoadOrderGroup = "FSFilter Activity Monitor"
+Dependencies   = FltMgr
+AddReg         = ArgusKernel.DownlevelRegistry
+
+[ArgusKernel.DownlevelRegistry]
+HKR,"Instances","DefaultInstance",0x00000000,%DefaultInstance%
+HKR,"Instances\%DefaultInstance%","Altitude",0x00000000,%TestAltitude%
+HKR,"Instances\%DefaultInstance%","Flags",0x00010001,0
 
 [ArgusKernel.DriverFiles]
 ArgusKernel.sys

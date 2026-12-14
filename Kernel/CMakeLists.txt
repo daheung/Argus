@@ -43,7 +43,9 @@ source_group(
     PREFIX "Core"
     FILES ${ARGUS_KERNEL_CORE_SHARED_SOURCES}
 )
+# Windows 10 22H2 shares the WDK's VB API baseline (NTDDI_WIN10_VB).
 set_target_properties(ArgusKernel PROPERTIES
+    VS_GLOBAL__NT_TARGET_VERSION "0xA000008"
     PREFIX ""
     SUFFIX ".sys"
     MSVC_RUNTIME_LIBRARY "MultiThreaded"
