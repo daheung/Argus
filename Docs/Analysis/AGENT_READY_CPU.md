@@ -2,7 +2,7 @@
 
 Windows Performance Analyzer(WPA)의 문맥 전환, CPU 샘플, 인터럽트 이벤트를 같은 시간 범위에서 비교해 미니필터 큐의 인출이 멈춘 원인을 살펴봅니다.
 
-[큐 포화 분석](MINIFILTER_QUEUE_SCHEDULING.md) · [스레드별 실행 시간](../../../WPR%20Files/analysis-1212-200656/ready_cpu.csv) · [CPU 샘플 스택](../../../WPR%20Files/analysis-1212-200656/ready_samples.csv) · [심볼을 적용한 드롭 스택](../../../WPR%20Files/analysis-1212-200656/resolved_drops.csv)
+[큐 포화 분석](MINIFILTER_QUEUE_SCHEDULING.md) · 스레드별 실행 시간 `ready_cpu.csv` · CPU 샘플 스택 `ready_samples.csv` · 심볼을 적용한 드롭 스택 `resolved_drops.csv`
 
 ## 분석 범위
 
@@ -41,7 +41,7 @@ Taskmgr!WdcGpuMonitor::Initialize
 
 ## 문맥 전환을 일으킨 작업과 그 뒤에 실행된 작업
 
-조회 스레드의 실행이 끊긴 56회 중 27회는 `WrDispatchInt`, 26회는 `WrPreempted`, 3회는 `WrQuantumEnd`였습니다. 실행 할당 시간이 끝난 세 구간만 합쳐도 507.485ms입니다. 아래 표는 인출 공백 중 대표 사례입니다. [조회 스레드 복귀 시점의 스택](../../../WPR%20Files/analysis-1212-200656/ready_switch.csv)
+조회 스레드의 실행이 끊긴 56회 중 27회는 `WrDispatchInt`, 26회는 `WrPreempted`, 3회는 `WrQuantumEnd`였습니다. 실행 할당 시간이 끝난 세 구간만 합쳐도 507.485ms입니다. 아래 표는 인출 공백 중 대표 사례입니다. 조회 스레드 복귀 시점의 스택 `ready_switch.csv`
 
 | 실행 중단 시각 | 조회 스레드에서 확인한 경로 | 같은 CPU에서 다음에 실행된 스레드 | 실행 공백 |
 | --- | --- | --- | ---: |
@@ -85,7 +85,7 @@ ETW 스택 수집 경로가 보이는 894개 중 464개는 GPU 모니터 초기�
 | 일반 DPC | 754 | 29.035ms | 0.764ms |
 | 타이머 DPC | 211 | 5.305ms | 0.731ms |
 
-이벤트 종료 시각에서 `ElapsedTime`을 빼 시작 시각을 구했습니다. 같은 CPU에서 중첩된 구간을 한 번씩만 세면 CPU 0은 35.029ms, CPU 1은 6.590ms로 합계 **41.619ms(1.99%)**입니다. 일반 DPC에서는 `Wdf01000!FxInterrupt::_InterruptDpcThunk`가 13.338ms, `storport!RaidpAdapterRedirectDpcRoutine`이 8.366ms였습니다. 최장 ISR은 USBPORT.SYS에서 관측됐습니다. [인터럽트와 DPC별 시간](../../../WPR%20Files/analysis-1212-200656/ready_interrupts.csv)
+이벤트 종료 시각에서 `ElapsedTime`을 빼 시작 시각을 구했습니다. 같은 CPU에서 중첩된 구간을 한 번씩만 세면 CPU 0은 35.029ms, CPU 1은 6.590ms로 합계 **41.619ms(1.99%)**입니다. 일반 DPC에서는 `Wdf01000!FxInterrupt::_InterruptDpcThunk`가 13.338ms, `storport!RaidpAdapterRedirectDpcRoutine`이 8.366ms였습니다. 최장 ISR은 USBPORT.SYS에서 관측됐습니다. 인터럽트와 DPC별 시간 `ready_interrupts.csv`
 
 프로세서 간 인터럽트(IPI) 대기 함수 `KiIpiWaitForRequestBarrier`가 나타난 21개 샘플에는 모두 `MiFlushTbList`가 있었습니다. 주소 변환 캐시를 무효화하는 과정에서 다른 CPU와 동기화한 흔적입니다. 이 표본으로 가상 CPU가 호스트에서 대기한 시간을 환산할 수는 없습니다.
 
@@ -99,4 +99,4 @@ Ready 구간에서 `TryPush`의 `LockWaitUs`가 0보다 큰 경우는 4건이고
 2. 스택 수집 범위만 달리한 실행에서 같은 작업 구간의 `DroppedTotal` 증가량, 최장 Ready 시간, 인출량을 비교합니다. 이후 동일한 기록 설정에서 스레드 우선순위만 바꿉니다.
 3. 호스트의 가상 머신 성능 기록과 게스트 시각을 맞춰 vCPU별 실행 대기와 중단 구간의 중첩을 확인합니다. 호스트 기록의 시간 해상도가 낮으면 개별 200ms 공백에 대한 판정은 보류합니다.
 
-[집계 스크립트](../../../WPR%20Files/analysis-1212-200656/ready.py) · [심볼 적용 이벤트](../../../WPR%20Files/analysis-1212-200656/resolved.txt) · [집계 결과](../../../WPR%20Files/analysis-1212-200656/ready_results.txt)
+집계 스크립트 `ready.py` · 심볼 적용 이벤트 `resolved.txt` · 집계 결과 `ready_results.txt`

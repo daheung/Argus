@@ -13,6 +13,11 @@ namespace Argus::Agent
 		return GServiceLog && GReplyLogBatch ? &GReplyLogBatch->Binary : nullptr;
 	}
 
+	uint64 ServiceLogGeneration()
+	{
+		return GBinaryLog.Generation();
+	}
+
 	bool HasServiceLogFailed()
 	{
 		return GBinaryLog.HasFailed();

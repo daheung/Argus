@@ -17,9 +17,9 @@
 수정 후 `FSecurityManager::ApplyImageProtectionsImpl`의 이미지 매핑 해제는 다음과 같은 흐름으로 수행됩니다.
 
 1. 대상 프로세스와 현재 프로세스를 비교합니다. 두 프로세스가 다르면 `KeStackAttachProcess`를 호출해 대상 프로세스 문맥으로 전환합니다.
-2. `ZwUnmapViewOfSection(ZwCurrentProcess(), ImageBase)`를 호출해 해당 기준 주소의 뷰 해제를 요청하고, 반환된 NTSTATUS를 지역 변수 `Status`에 저장합니다. [매핑 해제 호출](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L875)
+2. `ZwUnmapViewOfSection(ZwCurrentProcess(), ImageBase)`를 호출해 해당 기준 주소의 뷰 해제를 요청하고, 반환된 NTSTATUS를 지역 변수 `Status`에 저장합니다. [매핑 해제 호출](../../Kernel/Private/Security/SecurityManager.cpp)
 3. 1단계에서 프로세스 문맥을 전환했다면 `KeUnstackDetachProcess`를 호출해 원래 문맥으로 복귀합니다.
-4. `NT_SUCCESS(Status)`로 매핑 해제 호출의 결과를 판정합니다. 성공하면 `image.unmap_succeeded`를 기록합니다. 실패하면 PID, 이미지 기준 주소와 `Status`를 `image.unmap_failed`에 기록하고 같은 값을 반환합니다. [실패 로그와 반환](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L890)
+4. `NT_SUCCESS(Status)`로 매핑 해제 호출의 결과를 판정합니다. 성공하면 `image.unmap_succeeded`를 기록합니다. 실패하면 PID, 이미지 기준 주소와 `Status`를 `image.unmap_failed`에 기록하고 같은 값을 반환합니다. [실패 로그와 반환](../../Kernel/Private/Security/SecurityManager.cpp)
 
 이 캡처에서 조사한 `status=0xC0000045`는 2단계의 매핑 해제 호출이 반환한 값입니다. 캡처 앞부분의 `status=0xC00000BB`는 Agent 핸들을 열거할 때 기록된 값입니다.
 
@@ -95,10 +95,10 @@ Segment @ ffffbc0dfc0295f0
 
 #### 매핑 해제 처리 순서
 
-1. **로드 스레드에 첫 번째 APC를 예약합니다.** `ApplyImageProtections`는 대상 프로세스, 이미지 기준 주소, 규칙 상태를 컨텍스트에 담아 현재 스레드의 큐에 사용자 APC를 넣습니다. 큐 삽입에 성공하면 `KeTestAlertThread(UserMode)`를 호출해 전달을 유도하고 `Deferred`를 반환합니다. [사용자 APC 예약](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L704)
-2. **첫 번째 APC가 전달되면 두 번째 APC를 예약합니다.** 사용자 APC의 kernel routine은 `*NormalRoutine = nullptr`로 사용자 콜백을 생략하고 `Manager->DeferApplyImageProtections(Context->Process, Context->ImageBase, Context->State)`를 직접 호출합니다. 이 함수가 같은 스레드에 일반 커널 APC를 예약하고 `STATUS_PENDING`을 반환하면, 첫 번째 APC는 자신의 컨텍스트를 해제합니다. [첫 APC에서의 호출](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L673) · [두 번째 APC 예약](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L846)
-3. **두 번째 APC가 전달되면 매핑 해제 여부를 결정합니다.** 일반 커널 APC의 normal routine은 `PASSIVE_LEVEL`에서 해당 규칙 세대의 `Execution.bActive`를 확인합니다. 활성이면 락을 풀고 `Manager->ApplyImageProtectionsImpl(Context->Process, Context->ImageBase)`을 호출합니다. 비활성이면 `image.policy_cancelled`를 기록하고 요청을 종료합니다. [정책 확인과 매핑 해제 호출](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L798)
-4. **대상 뷰를 해제하고 결과를 기록합니다.** `ApplyImageProtectionsImpl`은 대상 프로세스 문맥에서 `ZwUnmapViewOfSection(ZwCurrentProcess(), ImageBase)`를 호출합니다. 반환값에 따라 `image.unmap_succeeded` 또는 `image.unmap_failed`를 기록합니다. 호출이 끝나면 두 번째 APC의 normal routine이 해당 규칙 세대에 결과를 집계하고 컨텍스트를 해제합니다. [뷰 해제와 결과 로그](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L875) · [결과 집계](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L810)
+1. **로드 스레드에 첫 번째 APC를 예약합니다.** `ApplyImageProtections`는 대상 프로세스, 이미지 기준 주소, 규칙 상태를 컨텍스트에 담아 현재 스레드의 큐에 사용자 APC를 넣습니다. 큐 삽입에 성공하면 `KeTestAlertThread(UserMode)`를 호출해 전달을 유도하고 `Deferred`를 반환합니다. [사용자 APC 예약](../../Kernel/Private/Security/SecurityManager.cpp)
+2. **첫 번째 APC가 전달되면 두 번째 APC를 예약합니다.** 사용자 APC의 kernel routine은 `*NormalRoutine = nullptr`로 사용자 콜백을 생략하고 `Manager->DeferApplyImageProtections(Context->Process, Context->ImageBase, Context->State)`를 직접 호출합니다. 이 함수가 같은 스레드에 일반 커널 APC를 예약하고 `STATUS_PENDING`을 반환하면, 첫 번째 APC는 자신의 컨텍스트를 해제합니다. [첫 APC에서의 호출](../../Kernel/Private/Security/SecurityManager.cpp) · [두 번째 APC 예약](../../Kernel/Private/Security/SecurityManager.cpp)
+3. **두 번째 APC가 전달되면 매핑 해제 여부를 결정합니다.** 일반 커널 APC의 normal routine은 `PASSIVE_LEVEL`에서 해당 규칙 세대의 `Execution.bActive`를 확인합니다. 활성이면 락을 풀고 `Manager->ApplyImageProtectionsImpl(Context->Process, Context->ImageBase)`을 호출합니다. 비활성이면 `image.policy_cancelled`를 기록하고 요청을 종료합니다. [정책 확인과 매핑 해제 호출](../../Kernel/Private/Security/SecurityManager.cpp)
+4. **대상 뷰를 해제하고 결과를 기록합니다.** `ApplyImageProtectionsImpl`은 대상 프로세스 문맥에서 `ZwUnmapViewOfSection(ZwCurrentProcess(), ImageBase)`를 호출합니다. 반환값에 따라 `image.unmap_succeeded` 또는 `image.unmap_failed`를 기록합니다. 호출이 끝나면 두 번째 APC의 normal routine이 해당 규칙 세대에 결과를 집계하고 컨텍스트를 해제합니다. [뷰 해제와 결과 로그](../../Kernel/Private/Security/SecurityManager.cpp) · [결과 집계](../../Kernel/Private/Security/SecurityManager.cpp)
 
 #### 검증 결과와 종료 경로
 
@@ -116,7 +116,7 @@ Segment @ ffffbc0dfc0295f0
 
 ### 원인
 
-첫 번째 사용자 APC의 커널 루틴은 `DeferApplyImageProtections`를 호출해 두 번째 APC를 예약합니다. 첫 번째 APC가 대기 중인 상태에서 스레드가 종료되면 rundown 루틴이 `FirstApc.ApcRundowns`를 증가시키고 컨텍스트를 해제합니다. 이 분기에서는 두 번째 APC를 예약하지 않으므로 해당 요청이 언매핑 호출까지 도달하지 않습니다. [첫 번째 APC의 전달 및 rundown 분기](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L673)
+첫 번째 사용자 APC의 커널 루틴은 `DeferApplyImageProtections`를 호출해 두 번째 APC를 예약합니다. 첫 번째 APC가 대기 중인 상태에서 스레드가 종료되면 rundown 루틴이 `FirstApc.ApcRundowns`를 증가시키고 컨텍스트를 해제합니다. 이 분기에서는 두 번째 APC를 예약하지 않으므로 해당 요청이 언매핑 호출까지 도달하지 않습니다. [첫 번째 APC의 전달 및 rundown 분기](../../Kernel/Private/Security/SecurityManager.cpp)
 
 ### 보안 영향
 
@@ -135,7 +135,7 @@ Segment @ ffffbc0dfc0295f0
 
 3. 언매핑 결과 로그가 없다는 사실만으로 첫 번째 APC의 rundown을 판정하지 않습니다. 같은 요청에서 `apc=first` 이벤트 또는 첫 번째 rundown 루틴 진입을 확인해야 합니다.
 
-**해결 완료.** ProbeLoader 대기 시험에서는 로드 스레드가 2초간 매핑 검사를 마친 뒤 키 입력까지 살아 있었고, 키 입력 후 프로세스가 종료 코드 0으로 끝났습니다. 후속 시험에서 첫 번째 사용자 APC가 전달되고 두 번째 일반 커널 APC가 대상 이미지의 매핑을 해제하는 동작을 확인했습니다. [ProbeLoader 대기 구현](../../../ProbeLoader.cpp#L73)
+**해결 완료.** ProbeLoader 대기 시험에서는 로드 스레드가 2초간 매핑 검사를 마친 뒤 키 입력까지 살아 있었고, 키 입력 후 프로세스가 종료 코드 0으로 끝났습니다. 후속 시험에서 첫 번째 사용자 APC가 전달되고 두 번째 일반 커널 APC가 대상 이미지의 매핑을 해제하는 동작을 확인했습니다. ProbeLoader 대기 구현 `ProbeLoader.cpp`
 
 ### 별도 로더 시험 — 차단 대상 DLL 함수 실행 후 프로세스 종료
 
@@ -150,11 +150,11 @@ Segment @ ffffbc0dfc0295f0
 
 #### 프로세스 종료와 APC 정리의 관계
 
-Argus는 첫 사용자 APC가 전달돼야 그 커널 루틴에서 `DeferApplyImageProtections`를 호출합니다. 앞 절의 **별도 종료 시험**에서는 첫 APC가 큐에 남은 채 로드 스레드가 종료됐습니다. 이때 rundown 루틴은 `FirstApc.ApcRundowns`를 증가시키고 컨텍스트를 해제합니다. 두 번째 APC가 예약되지 않아 그 요청의 `UnmapAttempts`는 증가하지 않습니다. 수정 전 로더 시험에서는 DLL 함수 실행과 프로세스 종료를 관측했습니다. 당시 로더 출력에는 해당 요청의 APC 단계가 기록되지 않았습니다. PID 1356의 재시험에서는 로더가 `LOAD_FAILED win32=193`을 출력해 DLL 함수 호출 단계에 도달하기 전에 로드가 실패했음을 확인했습니다. [첫 APC 전달 및 종료 처리](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L673)
+Argus는 첫 사용자 APC가 전달돼야 그 커널 루틴에서 `DeferApplyImageProtections`를 호출합니다. 앞 절의 **별도 종료 시험**에서는 첫 APC가 큐에 남은 채 로드 스레드가 종료됐습니다. 이때 rundown 루틴은 `FirstApc.ApcRundowns`를 증가시키고 컨텍스트를 해제합니다. 두 번째 APC가 예약되지 않아 그 요청의 `UnmapAttempts`는 증가하지 않습니다. 수정 전 로더 시험에서는 DLL 함수 실행과 프로세스 종료를 관측했습니다. 당시 로더 출력에는 해당 요청의 APC 단계가 기록되지 않았습니다. PID 1356의 재시험에서는 로더가 `LOAD_FAILED win32=193`을 출력해 DLL 함수 호출 단계에 도달하기 전에 로드가 실패했음을 확인했습니다. [첫 APC 전달 및 종료 처리](../../Kernel/Private/Security/SecurityManager.cpp)
 
 #### 조치와 재시험 결과
 
-조사 과정에서 ProbeLoader가 2초간 매핑을 검사한 뒤 키 입력까지 살아 있도록 변경했습니다. 이 변경으로 검사 직후 자동 종료되던 로더를 관찰할 수 있게 됐고, 키 입력 후 종료 코드 0을 확인했습니다. [ProbeLoader 대기 구현](../../../ProbeLoader.cpp#L73)
+조사 과정에서 ProbeLoader가 2초간 매핑을 검사한 뒤 키 입력까지 살아 있도록 변경했습니다. 이 변경으로 검사 직후 자동 종료되던 로더를 관찰할 수 있게 됐고, 키 입력 후 종료 코드 0을 확인했습니다. ProbeLoader 대기 구현 `ProbeLoader.cpp`
 
 재시험에서는 `C:\ArgusTest`에서 `image_probe.exe`를 실행해 로더가 차단 대상 DLL의 함수 호출까지 진행하는지 확인했습니다. PID 1356의 실행 결과는 다음과 같습니다.
 
@@ -173,14 +173,14 @@ Press any key to exit.
 
 차단 대상 DLL을 로드한 뒤 로드 스레드가 비경고 가능 대기(non-alertable wait)에 머무르는 사례를 확인했습니다. 프로세스는 살아 있었고 이미지 제거가 지연됐으며, DLL 함수도 실행됐습니다. 함수 진입과 대기 진입의 정확한 선후 관계는 시험 기록에 없습니다.
 
-Argus에서 첫 사용자 APC가 맡는 일은 후속 제거 작업의 예약입니다. 첫 APC가 큐에만 머물면 `DeferApplyImageProtections`에 진입하지 않으므로 두 번째 APC도 예약되지 않습니다. 이 상태에서는 언매핑 API를 호출하기 전이므로, 언매핑 실패 로그만 찾아서는 지연 지점을 확인할 수 없습니다. [첫 APC의 커널 루틴](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L673)
+Argus에서 첫 사용자 APC가 맡는 일은 후속 제거 작업의 예약입니다. 첫 APC가 큐에만 머물면 `DeferApplyImageProtections`에 진입하지 않으므로 두 번째 APC도 예약되지 않습니다. 이 상태에서는 언매핑 API를 호출하기 전이므로, 언매핑 실패 로그만 찾아서는 지연 지점을 확인할 수 없습니다. [첫 APC의 커널 루틴](../../Kernel/Private/Security/SecurityManager.cpp)
 
 ### 해결 방법과 수정 후 처리 순서
 
 1. **로드 스레드에 첫 APC를 등록합니다.** 드라이버는 현재 스레드를 대상으로 사용자 APC를 초기화합니다. 큐 삽입이 실패하면 `image.apc_schedule_failed`에 `apc=first stage=insertion`을 기록하고 해당 요청을 끝냅니다.
-2. **큐 삽입 성공 직후 전달을 유도합니다.** 수정한 코드는 같은 스레드에서 `KeTestAlertThread(UserMode)`를 호출한 뒤 `Deferred`를 반환합니다. 이 위치에서 호출하는 목적은 로더가 나중에 경고 가능 대기에 들어가기를 기다리지 않고, 사용자 모드 복귀 시 대기 중인 APC가 전달되도록 하는 것입니다. [큐 삽입 성공 후 수정 위치](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L723)
-3. **전달된 첫 APC가 제거 작업을 예약합니다.** 첫 APC의 커널 루틴은 사용자 콜백을 생략하고 `DeferApplyImageProtections`로 대상 프로세스와 이미지 기준 주소를 넘깁니다. 이 예약이 실패하면 `image.defer_failed`에 두 번째 APC의 상태 코드가 남습니다. [후속 작업 예약](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L673)
-4. **두 번째 APC가 정책 상태를 확인합니다.** 정책이 활성 상태면 `UnmapAttempts`를 증가시키고 `ApplyImageProtectionsImpl`을 호출합니다. 정책이 이미 해제됐다면 `PolicyCancellations`를 증가시킵니다. 따라서 첫 단계의 `Deferred`와 실제 제거 결과는 서로 다른 시점의 기록입니다. [두 번째 APC의 정책 확인](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp#L793)
+2. **큐 삽입 성공 직후 전달을 유도합니다.** 수정한 코드는 같은 스레드에서 `KeTestAlertThread(UserMode)`를 호출한 뒤 `Deferred`를 반환합니다. 이 위치에서 호출하는 목적은 로더가 나중에 경고 가능 대기에 들어가기를 기다리지 않고, 사용자 모드 복귀 시 대기 중인 APC가 전달되도록 하는 것입니다. [큐 삽입 성공 후 수정 위치](../../Kernel/Private/Security/SecurityManager.cpp)
+3. **전달된 첫 APC가 제거 작업을 예약합니다.** 첫 APC의 커널 루틴은 사용자 콜백을 생략하고 `DeferApplyImageProtections`로 대상 프로세스와 이미지 기준 주소를 넘깁니다. 이 예약이 실패하면 `image.defer_failed`에 두 번째 APC의 상태 코드가 남습니다. [후속 작업 예약](../../Kernel/Private/Security/SecurityManager.cpp)
+4. **두 번째 APC가 정책 상태를 확인합니다.** 정책이 활성 상태면 `UnmapAttempts`를 증가시키고 `ApplyImageProtectionsImpl`을 호출합니다. 정책이 이미 해제됐다면 `PolicyCancellations`를 증가시킵니다. 따라서 첫 단계의 `Deferred`와 실제 제거 결과는 서로 다른 시점의 기록입니다. [두 번째 APC의 정책 확인](../../Kernel/Private/Security/SecurityManager.cpp)
 
 ### 결과와 로그 판독
 

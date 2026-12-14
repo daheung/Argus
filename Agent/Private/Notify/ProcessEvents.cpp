@@ -123,74 +123,187 @@ namespace Argus::Agent
 			Record.ProcessId, Record.ParentProcessId, Image.c_str());
 	}
 
-	void LogProcessNotify(const uint8* Buffer,
+	static void WriteCreate(const uint8* Buffer, const Argus::DeviceControl::FProcessNotifyRecord& Record,
+		ELogProcessRole Role)
+	{
+		const bool bBlocked = Record.PolicyStatus == Argus::Policy::EPolicyStatus::AccessBlocked;
+		const bool bFailed = static_cast<int32>(Record.CreationStatus) < 0;
+		const bool bBoth = Record.NotifyType == Argus::Notify::EProcessNotifyType::Both;
+		if (auto* Binary = FReplyLogBatch::GetBinary())
+		{
+			const auto Type = bBlocked ? ELogEventType::ProcessDenied : bFailed ? ELogEventType::ProcessFailed :
+				bBoth ? ELogEventType::ProcessLifecycle : ELogEventType::ProcessCreate;
+			FProcessLogRecord Event{};
+			Event.CreatedAt = Record.CreatedAt;
+			Event.ExitedAt = Record.ExitedAt;
+			Event.ProcessId = Record.ProcessId;
+			Event.ParentProcessId = Record.ParentProcessId;
+			Event.CreatingProcessId = Record.CreatingProcessId;
+			Event.CreatingThreadId = Record.CreatingThreadId;
+			Event.CreationStatus = Record.CreationStatus;
+			Event.ExitCode = Record.ExitCode;
+			Event.PolicyRole = static_cast<uint32>(Record.PolicyRole);
+			Event.PolicyStatus = static_cast<uint8>(Record.PolicyStatus);
+			Event.CreatorRole = Role;
+			Event.bHasExit = bBoth;
+			Binary->Append(Type, Record.CreatedAt, Event,
+				{{Event.Image, Buffer + Record.ImageFileNameOffset, Record.ImageFileNameBytes},
+				 {Event.CommandLine, Buffer + Record.CommandLineOffset, Record.CommandLineBytes}},
+				bBlocked ? ELogLevel::Block : ELogLevel::Audit);
+			return;
+		}
+		const std::string Image = FormatProcessText(Buffer, Record.ImageFileNameOffset,
+			Record.ImageFileNameBytes, "<unavailable>");
+		const std::string CommandLine = FormatProcessText(Buffer, Record.CommandLineOffset,
+			Record.CommandLineBytes, "");
+		const std::string ExitedAt = bBoth ? FormatTime(Record.ExitedAt) : "<unavailable>";
+		Log(stdout, Record.CreatedAt, bBlocked ? "BLOCK" : "AUDIT",
+			bBlocked ? "process.create_denied" : bFailed ? "process.create_failed" :
+			bBoth ? "process.lifecycle" : "process.create",
+			"pid=%u parent=%u creator_pid=%u creator_tid=%u creator_role=%s "
+			"policy_role=%s policy_status=%s status=0x%08X image=\"%s\" command=\"%s\" "
+			"has_exit=%u exited=%s exit_code=0x%08X",
+			Record.ProcessId, Record.ParentProcessId,
+			Record.CreatingProcessId, Record.CreatingThreadId,
+			Role == ELogProcessRole::Agent ? "agent" : Role == ELogProcessRole::Protected ? "protected" : "unknown",
+			ProcessPolicyRoleName(Record.PolicyRole), ProcessPolicyStatusName(Record.PolicyStatus),
+			Record.CreationStatus, Image.c_str(), CommandLine.c_str(),
+			bBoth ? 1u : 0u, ExitedAt.c_str(), Record.ExitCode);
+	}
+
+	void FProcessEventLog::Emit(FPendingMap::iterator It, const Argus::DeviceControl::FProcessNotifyRecord* Exit)
+	{
+		auto& Entry = It->second;
+		if (Exit)
+		{
+			Entry.Record.NotifyType = Argus::Notify::EProcessNotifyType::Both;
+			Entry.Record.ExitedAt = Exit->ExitedAt;
+			Entry.Record.ExitCode = Exit->ExitCode;
+		}
+		static constexpr uint8 Empty = 0;
+		WriteCreate(Entry.Text.empty() ? &Empty : Entry.Text.data(), Entry.Record, Entry.CreatorRole);
+		TextBytes -= Entry.Text.size();
+		Pending.erase(It);
+	}
+
+	FProcessEventLog::~FProcessEventLog()
+	{
+		// Early returns from the polling loop also preserve unmatched creates.
+		FlushPending();
+	}
+
+	void FProcessEventLog::FlushPending()
+	{
+		while (!Pending.empty())
+		{
+			FReplyLogBatch Batch;
+			for (size_t Index = 0; Index < 64 && !Pending.empty(); ++Index)
+			{
+				Emit(Pending.begin(), nullptr);
+			}
+		}
+	}
+
+	void FProcessEventLog::RecordName(uint32 Pid, int64 CreatedAt, const uint8* Image, uint64 Bytes)
+	{
+		auto* Binary = FReplyLogBatch::GetBinary();
+		if (!Binary || !Pid || CreatedAt <= 0 || !Bytes)
+			return;
+		const auto It = Named.find(Pid);
+		if (It != Named.end() && It->second == CreatedAt)
+			return;
+		FProcessInfoLogRecord Info{Pid, {}};
+		Binary->Append(ELogEventType::ProcessInfo, CreatedAt, Info, {{Info.Image, Image, Bytes}});
+		Named[Pid] = CreatedAt;
+	}
+
+	void FProcessEventLog::LogProcessNotify(const uint8* Buffer,
 		const Argus::DeviceControl::FProcessNotifyRecord& Record,
 		FProtectedProcessMap& ProtectedProcesses)
 	{
+		using EType = Argus::Notify::EProcessNotifyType;
+		const FKey Key{Record.CreatedAt, Record.ProcessId};
+		if ((Record.NotifyType == EType::Create || Record.NotifyType == EType::Both) &&
+			Record.PolicyStatus != Argus::Policy::EPolicyStatus::AccessBlocked &&
+			static_cast<int32>(Record.CreationStatus) >= 0 && Record.ImageFileNameBytes)
+		{
+			RecordName(Record.ProcessId, Record.CreatedAt, Buffer + Record.ImageFileNameOffset, Record.ImageFileNameBytes);
+		}
+		if (Record.NotifyType == EType::Exit || Record.NotifyType == EType::Both)
+		{
+			const auto It = Named.find(Record.ProcessId);
+			if (It != Named.end() && It->second == Record.CreatedAt)
+				Named.erase(It);
+		}
 		switch (Record.NotifyType)
 		{
-		case Argus::Notify::EProcessNotifyType::Create:
-		case Argus::Notify::EProcessNotifyType::Both:
+		case EType::Create:
+		case EType::Both:
 		{
-			// A missed exit notification must not make a reused PID look registered.
 			ProtectedProcesses.erase(Record.ProcessId);
-			const bool bBlocked = Record.PolicyStatus == Argus::Policy::EPolicyStatus::AccessBlocked;
-			const bool bFailed = static_cast<int32>(Record.CreationStatus) < 0;
-			const bool bBoth = Record.NotifyType == Argus::Notify::EProcessNotifyType::Both;
 			const auto Role = GetKnownProcessRole(Record.CreatingProcessId, ProtectedProcesses);
-			if (auto* Binary = FReplyLogBatch::GetBinary())
+			if (Record.NotifyType == EType::Both || Record.CreatedAt <= 0 || !Record.ProcessId ||
+				Record.PolicyStatus == Argus::Policy::EPolicyStatus::AccessBlocked ||
+				static_cast<int32>(Record.CreationStatus) < 0)
 			{
-				const auto Type = bBlocked ? ELogEventType::ProcessDenied : bFailed ? ELogEventType::ProcessFailed :
-					bBoth ? ELogEventType::ProcessLifecycle : ELogEventType::ProcessCreate;
-				FProcessLogRecord Event{};
-				Event.CreatedAt = Record.CreatedAt;
-				Event.ExitedAt = Record.ExitedAt;
-				Event.ProcessId = Record.ProcessId;
-				Event.ParentProcessId = Record.ParentProcessId;
-				Event.CreatingProcessId = Record.CreatingProcessId;
-				Event.CreatingThreadId = Record.CreatingThreadId;
-				Event.CreationStatus = Record.CreationStatus;
-				Event.ExitCode = Record.ExitCode;
-				Event.PolicyRole = static_cast<uint32>(Record.PolicyRole);
-				Event.PolicyStatus = static_cast<uint8>(Record.PolicyStatus);
-				Event.CreatorRole = Role;
-				Event.bHasExit = bBoth;
-				Binary->Append(Type, Record.CreatedAt, Event,
-					{{Event.Image, Buffer + Record.ImageFileNameOffset, Record.ImageFileNameBytes},
-					 {Event.CommandLine, Buffer + Record.CommandLineOffset, Record.CommandLineBytes}},
-					bBlocked ? ELogLevel::Block : ELogLevel::Audit);
+				if (Record.NotifyType == EType::Both)
+				{
+					const auto It = Pending.find(Key);
+					if (It != Pending.end())
+					{
+						TextBytes -= It->second.Text.size();
+						Pending.erase(It);
+					}
+				}
+				WriteCreate(Buffer, Record, Role);
 				break;
 			}
-			const std::string Image = FormatProcessText(Buffer, Record.ImageFileNameOffset,
-				Record.ImageFileNameBytes, "<unavailable>");
-			const std::string CommandLine = FormatProcessText(Buffer, Record.CommandLineOffset,
-				Record.CommandLineBytes, "");
-			const std::string ExitedAt = bBoth ? FormatTime(Record.ExitedAt) : "<unavailable>";
-			Log(stdout, Record.CreatedAt, bBlocked ? "BLOCK" : "AUDIT",
-				bBlocked ? "process.create_denied" : bFailed ? "process.create_failed" :
-				bBoth ? "process.lifecycle" : "process.create",
-				"pid=%u parent=%u creator_pid=%u creator_tid=%u creator_role=%s "
-				"policy_role=%s policy_status=%s status=0x%08X image=\"%s\" command=\"%s\" "
-				"has_exit=%u exited=%s exit_code=0x%08X",
-				Record.ProcessId, Record.ParentProcessId,
-				Record.CreatingProcessId, Record.CreatingThreadId,
-				Role == ELogProcessRole::Agent ? "agent" : Role == ELogProcessRole::Protected ? "protected" : "unknown",
-				ProcessPolicyRoleName(Record.PolicyRole), ProcessPolicyStatusName(Record.PolicyStatus),
-				Record.CreationStatus, Image.c_str(), CommandLine.c_str(),
-				bBoth ? 1u : 0u, ExitedAt.c_str(), Record.ExitCode);
+
+			// Bound memory even if exit notifications are lost. Preserve evicted creates.
+			constexpr size_t MaxPending = 16384;
+			constexpr size_t MaxTextBytes = 32 * 1024 * 1024;
+			const size_t Bytes = Record.CommandLineBytes + Record.ImageFileNameBytes;
+			if (Pending.find(Key) != Pending.end())
+			{
+				break;
+			}
+			if (Bytes > MaxTextBytes)
+			{
+				WriteCreate(Buffer, Record, Role);
+				break;
+			}
+			while (Pending.size() >= MaxPending || TextBytes + Bytes > MaxTextBytes)
+			{
+				Emit(Pending.begin(), nullptr);
+			}
+			FPending Entry{Record, Role, {}};
+			Entry.Text.reserve(Bytes);
+			const auto* Command = Buffer + Record.CommandLineOffset;
+			const auto* Image = Buffer + Record.ImageFileNameOffset;
+			Entry.Text.insert(Entry.Text.end(), Command, Command + Record.CommandLineBytes);
+			Entry.Text.insert(Entry.Text.end(), Image, Image + Record.ImageFileNameBytes);
+			Entry.Record.CommandLineOffset = 0;
+			Entry.Record.ImageFileNameOffset = Record.CommandLineBytes;
+			Pending.emplace(Key, std::move(Entry));
+			TextBytes += Bytes;
 			break;
 		}
-		case Argus::Notify::EProcessNotifyType::Exit:
+		case EType::Exit:
 		{
 			auto* Binary = FReplyLogBatch::GetBinary();
 			FProcessLogRecord Event{};
-			if (Binary)
+			Event.ProcessId = Record.ProcessId;
+			Event.CreatedAt = Record.CreatedAt;
+			Event.ExitedAt = Record.ExitedAt;
+			Event.ExitCode = Record.ExitCode;
+			Event.bHasExit = true;
+			const auto Match = Pending.find(Key);
+			if (Match != Pending.end())
 			{
-				Event.ProcessId = Record.ProcessId;
-				Event.CreatedAt = Record.CreatedAt;
-				Event.ExitedAt = Record.ExitedAt;
-				Event.ExitCode = Record.ExitCode;
-				Event.bHasExit = true;
+				Emit(Match, &Record);
+			}
+			else if (Binary)
+			{
 				Binary->Append(ELogEventType::ProcessExit, Record.ExitedAt, Event);
 			}
 			else

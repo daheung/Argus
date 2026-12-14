@@ -55,7 +55,7 @@ namespace Argus::Agent
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 6;
-	constexpr uint32 AgentPatchVersion = 8;
+	constexpr uint32 AgentPatchVersion = 10;
 	bool IsStopRequested(HANDLE StopEvent) noexcept
 	{
 		return HasServiceLogFailed() || (StopEvent != nullptr && WaitForSingleObject(StopEvent, 0) == WAIT_OBJECT_0);
@@ -124,7 +124,9 @@ namespace Argus::Agent
 		static_assert(ObjectBufferBytes <= MAXDWORD, "Object operation IOCTL output size must fit in DWORD");
 		std::vector<uint8> ObjectBuffer(ObjectBufferBytes);
 		FProtectedProcessMap ProtectedProcesses;
-		RegisterRunningProtectedProcesses(Device, ProtectedProcesses);
+		FProcessEventLog ProcessLog;
+		uint64 NameGeneration = ServiceLogGeneration();
+		SnapshotRunningProcesses(ProcessLog, Device, &ProtectedProcesses);
 		uint64 LastProcessDropCount = 0;
 		bool bHasProcessDropCount = false;
 		uint64 LastRegistryDropCount = 0;
@@ -135,6 +137,14 @@ namespace Argus::Agent
 		DWORD FilePollDelayMs = 0;
 		while (!IsStopRequested(StopEvent))
 		{
+			// A new Agent.bin must be readable without its archived predecessor.
+			const uint64 CurrentGeneration = ServiceLogGeneration();
+			if (NameGeneration != CurrentGeneration)
+			{
+				NameGeneration = CurrentGeneration;
+				ProcessLog.ResetNameIndex();
+				SnapshotRunningProcesses(ProcessLog, Device, nullptr);
+			}
 			for (int32 Batch = 0; Batch < MaxBatchesPerPoll && !IsStopRequested(StopEvent); ++Batch)
 			{
 				Argus::DeviceControl::FProcessNotifyRP Request{
@@ -177,7 +187,7 @@ namespace Argus::Agent
 				FReplyLogBatch ReplyLogs;
 				for (const auto& Record : Records)
 				{
-					LogProcessNotify(ProcessBuffer.data(), Record, ProtectedProcesses);
+					ProcessLog.LogProcessNotify(ProcessBuffer.data(), Record, ProtectedProcesses);
 					if (MatchesProtectedExecutable(ProcessBuffer.data(), Record))
 					{
 						LogProcessDetection(ProcessBuffer.data(), Record);
@@ -595,6 +605,7 @@ namespace Argus::Agent
 			}
 		}
 		FileLogs.Finish();
+		ProcessLog.FlushPending();
 		Log(stdout, 0, "INFO", "service.stop", "role=agent pid=%lu", GetCurrentProcessId());
 		CloseHandle(Device);
 		return 0;

@@ -14,7 +14,7 @@ SXS: BasepCreateActCtx() Calling csrss server failed. Status = 0xc00000a5
 
 ## 핸들 소유자와 대상의 보호 유형을 비교하는 이유
 
-Agent는 실행 파일 이름으로 게임을 찾고 PID와 생성 시각으로 해당 인스턴스를 등록합니다. 여기서 게임은 **보호할 대상**이고 CSRSS는 **게임 스레드의 핸들을 받을 프로세스**입니다. Agent의 대상 선정과 별개로, 커널은 핸들에 접근하는 양쪽의 실제 프로세스 객체를 받아 `PsGetProcessProtection`의 `Type`을 비교합니다. 이미지 이름은 생략 로그에서 두 프로세스를 식별할 때 사용합니다. [Agent의 게임 등록](../../Agent/Private/Main.cpp) · [보호 유형 판정](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp)
+Agent는 실행 파일 이름으로 게임을 찾고 PID와 생성 시각으로 해당 인스턴스를 등록합니다. 여기서 게임은 **보호할 대상**이고 CSRSS는 **게임 스레드의 핸들을 받을 프로세스**입니다. Agent의 대상 선정과 별개로, 커널은 핸들에 접근하는 양쪽의 실제 프로세스 객체를 받아 `PsGetProcessProtection`의 `Type`을 비교합니다. 이미지 이름은 생략 로그에서 두 프로세스를 식별할 때 사용합니다. [Agent의 게임 등록](../../Agent/Private/Main.cpp) · [보호 유형 판정](../../Kernel/Private/Security/SecurityManager.cpp)
 
 | 핸들 소유자의 Windows 보호 유형 | 대상이 일반 프로세스 | 대상이 PPL | 대상이 PP |
 |---|---|---|---|
@@ -24,7 +24,7 @@ Agent는 실행 파일 이름으로 게임을 찾고 PID와 생성 시각으로 
 
 표의 ‘생략’은 소유자가 PP이거나 소유자의 보호 유형이 대상보다 높은 경우입니다. 이때 함수는 `STATUS_SUCCESS`를 반환합니다. 그 밖의 유효한 조합에서 반환하는 `STATUS_ACCESS_DENIED`는 **Argus 정책 평가를 계속하라는 내부 판정**입니다. 실제 축소 여부는 이후에 일치하는 규칙과 요청한 권한에 따라 결정됩니다. 비교에는 보호 유형만 사용하며 서명자 등급은 비교하지 않습니다.
 
-프로세스·스레드 핸들을 생성할 때는 현재 프로세스가 핸들 소유자입니다. 복제할 때는 복제된 핸들을 **받는 프로세스**를 사용합니다. 스레드 핸들의 대상 보호 유형은 그 스레드가 속한 프로세스에서 얻습니다. 기존 프로세스 핸들을 열거하는 경로에서도 같은 함수를 사용하며, 생략 조건을 만족하면 해당 엔트리를 그대로 두고 다음 핸들을 검사합니다. [생성·복제 콜백](../../Kernel/Private/Callback/ObjectCallback.cpp) · [기존 핸들 열거](../../Kernel/Private/Security/새%20폴더/SecurityManager.cpp)
+프로세스·스레드 핸들을 생성할 때는 현재 프로세스가 핸들 소유자입니다. 복제할 때는 복제된 핸들을 **받는 프로세스**를 사용합니다. 스레드 핸들의 대상 보호 유형은 그 스레드가 속한 프로세스에서 얻습니다. 기존 프로세스 핸들을 열거하는 경로에서도 같은 함수를 사용하며, 생략 조건을 만족하면 해당 엔트리를 그대로 두고 다음 핸들을 검사합니다. [생성·복제 콜백](../../Kernel/Private/Callback/ObjectCallback.cpp) · [기존 핸들 열거](../../Kernel/Private/Security/SecurityManager.cpp)
 
 ## WinDbg에서 1.5.6의 동작 확인하기
 

@@ -71,7 +71,9 @@ namespace Argus::Agent
 		if (bFailed || !MaintainArchives(true, Now)) return false;
 		// A service returning after a long outage may have just archived an expired file.
 		if (CreatedAt <= Now - Retention && !MaintainArchives(false, Now)) return false;
-		return OpenStream(Unused, true);
+		if (!OpenStream(Unused, true)) return false;
+		++FileGeneration;
+		return true;
 	}
 
 	bool FBinaryLogWriter::Open(const wchar_t* Path, int64& RecoveredBytes)

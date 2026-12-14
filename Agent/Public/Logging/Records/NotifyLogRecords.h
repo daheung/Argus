@@ -28,6 +28,12 @@ namespace Argus::Agent
 		uint32 ThreadId;
 	};
 
+	struct FProcessInfoLogRecord
+	{
+		uint32 ProcessId;
+		FLogStringDescriptor Image;
+	};
+
 	struct FProcessLogRecord
 	{
 		int64 CreatedAt;
@@ -87,6 +93,7 @@ namespace Argus::Agent
 	static_assert(sizeof(FImageLoadLogRecord) == 32);
 	static_assert(sizeof(FThreadLogRecord) == 8);
 	static_assert(sizeof(FProcessLogRecord) == 64);
+	static_assert(sizeof(FProcessInfoLogRecord) == 12);
 	static_assert(sizeof(FRegistryLogRecord) == 48);
 	static_assert(sizeof(FObjectLogRecord) == 64);
 }

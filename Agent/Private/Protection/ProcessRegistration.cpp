@@ -110,7 +110,7 @@ namespace Argus::Agent
 			Log(stdout, 0, "INFO", "process.register", "role=protected pid=%u parent=%u image=\"%ls\"", Pid, ParentPid, ProtectedExecutableName);
 	}
 
-	void RegisterRunningProtectedProcesses(HANDLE Device, FProtectedProcessMap& Processes)
+	void SnapshotRunningProcesses(FProcessEventLog& ProcessLog, HANDLE Device, FProtectedProcessMap* RegisterTargets)
 	{
 		HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 		if (Snapshot == INVALID_HANDLE_VALUE)
@@ -121,32 +121,38 @@ namespace Argus::Agent
 		PROCESSENTRY32W Entry{};
 		Entry.dwSize = sizeof(Entry);
 		BOOL HasEntry = Process32FirstW(Snapshot, &Entry);
+		FReplyLogBatch Batch;
+		std::wstring Path(32768, L'\0');
 		while (HasEntry)
 		{
-			if (CompareStringOrdinal(Entry.szExeFile, -1, ProtectedExecutableName, -1, TRUE) == CSTR_EQUAL)
+			const bool Candidate = RegisterTargets &&
+				CompareStringOrdinal(Entry.szExeFile, -1, ProtectedExecutableName, -1, TRUE) == CSTR_EQUAL;
+			if (Candidate || (Entry.th32ProcessID && FReplyLogBatch::GetBinary()))
 			{
 				HANDLE Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Entry.th32ProcessID);
 				if (Process)
 				{
-					std::wstring Path(32768, L'\0');
 					DWORD Length = static_cast<DWORD>(Path.size());
 					FILETIME Created{}, Exited{}, Kernel{}, User{};
 					if (QueryFullProcessImageNameW(Process, 0, Path.data(), &Length) &&
 						GetProcessTimes(Process, &Created, &Exited, &Kernel, &User))
 					{
 						const WCHAR* Slash = std::wcsrchr(Path.c_str(), L'\\');
-						if (CompareStringOrdinal(Slash ? Slash + 1 : Path.c_str(), -1, ProtectedExecutableName, -1, TRUE) == CSTR_EQUAL)
+						const auto* Name = Slash ? Slash + 1 : Path.c_str();
+						const int64 CreatedAt = static_cast<int64>((static_cast<uint64>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime);
+						ProcessLog.RecordName(Entry.th32ProcessID, CreatedAt,
+							reinterpret_cast<const uint8*>(Name), std::wcslen(Name) * sizeof(WCHAR));
+						if (Candidate && CompareStringOrdinal(Name, -1, ProtectedExecutableName, -1, TRUE) == CSTR_EQUAL)
 						{
-							const int64 CreatedAt = static_cast<int64>((static_cast<uint64>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime);
-							RegisterAndTrackProtectedProcess(Device, Processes, Entry.th32ProcessID, CreatedAt,
+							RegisterAndTrackProtectedProcess(Device, *RegisterTargets, Entry.th32ProcessID, CreatedAt,
 								Entry.th32ParentProcessID);
 						}
 					}
-					else
+					else if (Candidate)
 						Log(stderr, 0, "WARN", "process.snapshot_query_failed", "pid=%lu win32=%lu", Entry.th32ProcessID, GetLastError());
 					CloseHandle(Process);
 				}
-				else
+				else if (Candidate)
 					Log(stderr, 0, "WARN", "process.snapshot_open_failed", "pid=%lu win32=%lu", Entry.th32ProcessID, GetLastError());
 			}
 			HasEntry = Process32NextW(Snapshot, &Entry);

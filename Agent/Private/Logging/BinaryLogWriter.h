@@ -13,6 +13,7 @@ namespace Argus::Agent
 		bool Open(const wchar_t* Path, int64& RecoveredBytes);
 		bool Write(FLogSerializer& Batch);
 		bool HasFailed() const { return bFailed.load(); }
+		uint64 Generation() const { return FileGeneration.load(); }
 		void Close();
 
 	private:
@@ -29,5 +30,6 @@ namespace Argus::Agent
 		uint64 Sequence = 0;
 		std::mutex Mutex;
 		std::atomic<bool> bFailed{false};
+		std::atomic<uint64> FileGeneration{0};
 	};
 }

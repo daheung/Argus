@@ -23,6 +23,7 @@ namespace Argus::Agent
 		ProcessExit = 5,
 		ProcessDetect = 6,
 		ProcessUnregister = 7,
+		ProcessInfo = 8, // Name index only. Header.Timestamp is the process creation FILETIME.
 		RegistryOperation = 10,
 		RegistryBlock = 11,
 		ObjectHandle = 20,

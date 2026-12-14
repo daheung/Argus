@@ -8,5 +8,5 @@ namespace Argus::Agent
 	void RegisterTestImageRule(HANDLE Device);
 	void RegisterAndTrackProtectedProcess(HANDLE Device, FProtectedProcessMap& Processes, uint32 Pid, int64 CreatedAt,
 	                                      uint32 ParentPid);
-	void RegisterRunningProtectedProcesses(HANDLE Device, FProtectedProcessMap& Processes);
+	void SnapshotRunningProcesses(FProcessEventLog& ProcessLog, HANDLE Device, FProtectedProcessMap* RegisterTargets);
 }

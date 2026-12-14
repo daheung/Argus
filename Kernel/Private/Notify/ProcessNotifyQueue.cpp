@@ -80,8 +80,10 @@ void FProcessNotifyQueue::OnProcessExitNotify(PEPROCESS Process, HANDLE ProcessI
 	KeEnterCriticalRegion();
 	ExAcquirePushLockExclusive(&this->ProcessNotifyInfosLock);
 
-	int32 CreateInfoIndex = this->ProcessNotifyInfos.FindIndexByPredicate([ProcessId](const Argus::Notify::FProcessNotifyInfo& Info) -> bool { 
-		return Info.ProcessId == HandleToULong(ProcessId); 
+	const auto CreatedAt = PsGetProcessCreateTimeQuadPart(Process);
+	const int32 CreateInfoIndex = this->ProcessNotifyInfos.FindIndexByPredicate([ProcessId, CreatedAt](const Argus::Notify::FProcessNotifyInfo& Info) -> bool {
+		return Info.NotifyType == Argus::Notify::EProcessNotifyType::Create &&
+			Info.ProcessId == HandleToULong(ProcessId) && CreatedAt > 0 && Info.CreatedAt.QuadPart == CreatedAt;
 	});
 
 	const bool bFound = CreateInfoIndex != INDEX_NONE;
@@ -97,6 +99,7 @@ void FProcessNotifyQueue::OnProcessExitNotify(PEPROCESS Process, HANDLE ProcessI
 		Argus::Notify::FProcessNotifyInfo ExitInfo{};
 		KeQuerySystemTimePrecise(&ExitInfo.ExitedAt);
 
+		ExitInfo.CreatedAt.QuadPart = CreatedAt;
 		ExitInfo.NotifyType = Argus::Notify::EProcessNotifyType::Exit;
 		ExitInfo.ProcessId  = HandleToULong(ProcessId);
 		ExitInfo.ExitCode   = PsGetProcessExitStatus(Process);

@@ -68,6 +68,8 @@ namespace Argus::Agent
 			case E::ThreadCreate:
 			case E::ThreadExit:
 				return ValidatePayload<FThreadLogRecord>(Data, End);
+			case E::ProcessInfo:
+				return ValidatePayload<FProcessInfoLogRecord>(Data, End, {&FProcessInfoLogRecord::Image});
 			case E::ProcessCreate:
 			case E::ProcessLifecycle:
 			case E::ProcessDenied:

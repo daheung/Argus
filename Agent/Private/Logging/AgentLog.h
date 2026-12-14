@@ -33,5 +33,6 @@ namespace Argus::Agent
 	bool OpenServiceLog();
 	bool OpenServiceLogAt(const std::wstring& Directory);
 	bool HasServiceLogFailed();
+	uint64 ServiceLogGeneration();
 	void CloseServiceLog();
 }

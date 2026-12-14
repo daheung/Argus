@@ -2,7 +2,7 @@
 
 Windows Performance Analyzer(WPA)에서 미니필터의 파일 이벤트가 유실된 시점과 Agent 조회 스레드의 실행 시간을 비교합니다.
 
-[커널 큐 적체 문제 해결 기록](../Troubleshooting/MINIFILTER_QUEUE_BACKLOG.md) · [Ready 구간의 CPU와 호출 스택 분석](AGENT_READY_CPU.md) · [원본 ETL](../../../WPR%20Files/DAHEUNG.12-12-2026.20-06-56.etl) · [시간별 그래프와 호출 스택](../../../WPR%20Files/analysis-1212-200656/report.html)
+[커널 큐 적체 문제 해결 기록](../Troubleshooting/MINIFILTER_QUEUE_BACKLOG.md) · [Ready 구간의 CPU와 호출 스택 분석](AGENT_READY_CPU.md) · 원본 ETL `DAHEUNG.12-12-2026.20-06-56.etl` · 시간별 그래프와 호출 스택 `report.html`
 
 ## 분석 결과
 
@@ -12,7 +12,7 @@ Windows Performance Analyzer(WPA)에서 미니필터의 파일 이벤트가 유�
 
 ## 측정 조건
 
-2026년 12월 12일 논리 CPU 2개인 Windows 빌드 26300에서 20시 6분 0.268초부터 79.445초 동안 기록했습니다. 아래 시각은 한국 표준시입니다. WPR 트레이스의 손실 이벤트와 손실 버퍼는 모두 0개였습니다. Argus의 큐별 삽입 실패 건수는 같은 큐의 첫 번째와 마지막 `QueueSnapshot` 사이에서 증가한 `DroppedTotal`과 일치했습니다. [트레이스 정보](../../../WPR%20Files/analysis-1212-200656/stats.txt) · [큐별 집계](../../../WPR%20Files/analysis-1212-200656/queues.csv)
+2026년 12월 12일 논리 CPU 2개인 Windows 빌드 26300에서 20시 6분 0.268초부터 79.445초 동안 기록했습니다. 아래 시각은 한국 표준시입니다. WPR 트레이스의 손실 이벤트와 손실 버퍼는 모두 0개였습니다. Argus의 큐별 삽입 실패 건수는 같은 큐의 첫 번째와 마지막 `QueueSnapshot` 사이에서 증가한 `DroppedTotal`과 일치했습니다. 트레이스 정보 `stats.txt` · 큐별 집계 `queues.csv`
 
 파일 작업 하나에서 Create, Cleanup, Close가 각각 기록될 수 있습니다. 이 글에서는 `TryPush` 한 번을 발생 한 건으로 셉니다. 커널 인출은 `TryPopByPredicate`가 성공한 횟수이고, Agent 처리 완료는 로그 스레드가 `FileLogBatchComplete`에 기록한 `Records`의 합입니다. 각 단계의 시각을 따로 집계하므로 앞서 쌓인 레코드를 처리하면 한 구간의 완료 건수가 발생 건수보다 많을 수 있습니다. [커널 큐 계측](../../Kernel/Private/Minifilter/Container/OperationContainer.h) · [로그 배치 처리](../../Agent/Private/Minifilter/FileLogWorker.cpp)
 
@@ -41,7 +41,7 @@ Windows Performance Analyzer(WPA)에서 미니필터의 파일 이벤트가 유�
 
 ### 첫 드롭 직전부터 쌓인 레코드
 
-매초 0ms를 기준으로 나누면 첫 유실보다 한 구간 앞서 인출량이 줄어듭니다. 아래 표의 각 행은 시작 시각부터 다음 1초 동안 집계한 실제 건수입니다. [초별 발생량과 처리량](../../../WPR%20Files/analysis-1212-200656/seconds.csv)
+매초 0ms를 기준으로 나누면 첫 유실보다 한 구간 앞서 인출량이 줄어듭니다. 아래 표의 각 행은 시작 시각부터 다음 1초 동안 집계한 실제 건수입니다. 초별 발생량과 처리량 `seconds.csv`
 
 | 시작 시각 | 발생 | 삽입 성공 | 커널 인출 | Agent 완료 | 드롭 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -70,11 +70,11 @@ Windows Performance Analyzer(WPA)에서 미니필터의 파일 이벤트가 유�
 
 20:06:15.900부터 100ms 동안 조회 스레드는 레코드를 하나도 꺼내지 못했습니다. Create 98건과 Close 83건은 모두 실패했고 Cleanup 83건 중 19건도 실패했습니다. 이 구간이 끝날 때 세 큐의 깊이는 각각 1,024개였습니다. 같은 시간에 로그 스레드는 앞서 받은 레코드 36건을 처리했습니다.
 
-마지막 드롭 직후인 20:06:16.400부터 100ms 동안 커널은 1,537건을 꺼냈고, 다음 100ms 동안 2,151건을 더 꺼냈습니다. 20:06:16.600 직전 Create, Cleanup, Close의 잔량은 각각 17개, 15개, 15개로 줄었습니다. 이때의 인출 속도에는 밀린 레코드를 연속으로 꺼낸 효과가 포함됩니다. [100ms별 큐 깊이와 처리량](../../../WPR%20Files/analysis-1212-200656/burst100ms.csv)
+마지막 드롭 직후인 20:06:16.400부터 100ms 동안 커널은 1,537건을 꺼냈고, 다음 100ms 동안 2,151건을 더 꺼냈습니다. 20:06:16.600 직전 Create, Cleanup, Close의 잔량은 각각 17개, 15개, 15개로 줄었습니다. 이때의 인출 속도에는 밀린 레코드를 연속으로 꺼낸 효과가 포함됩니다. 100ms별 큐 깊이와 처리량 `burst100ms.csv`
 
 ## 삽입에 실패한 스레드의 호출 스택
 
-유실 1,613건 중 1,536건은 작업 관리자(`Taskmgr.exe`, PID 6448)에서 발생했습니다. 이 중 1,321건은 TID 5872에서 발생했고 모두 스택에 `pdh.dll`이 있었습니다. 아래는 첫 Create 실패 시점의 호출 순서입니다. Windows 모듈에서 함수 이름을 복원하지 못한 프레임과 일부 중간 호출은 생략했습니다. [실패 시각과 전체 스택](../../../WPR%20Files/analysis-1212-200656/drops.csv)
+유실 1,613건 중 1,536건은 작업 관리자(`Taskmgr.exe`, PID 6448)에서 발생했습니다. 이 중 1,321건은 TID 5872에서 발생했고 모두 스택에 `pdh.dll`이 있었습니다. 아래는 첫 Create 실패 시점의 호출 순서입니다. Windows 모듈에서 함수 이름을 복원하지 못한 프레임과 일부 중간 호출은 생략했습니다. 실패 시각과 전체 스택 `drops.csv`
 
 ```text
 Taskmgr.exe → pdh.dll → advapi32.dll → KernelBase.dll → ntdll.dll
@@ -94,7 +94,7 @@ Cleanup은 `PostCleanup`에서 `OnPostOperationCallbackImpl`을 거쳤고 Close�
 
 `ArgusAgent.exe`(PID 1416)의 TID 2964는 `RunAgent`에서 `DeviceIoControl`을 호출합니다. 드라이버는 `DeviceControlGetIrpOperation`에서 `WriteBufferFromContainer`를 거쳐 `TryPopByPredicate`로 레코드를 꺼냅니다. 조회 스레드가 CPU에서 내려가면 이 호출 도중에도 인출이 멈출 수 있습니다. [Agent의 배치 조회](../../Agent/Private/Launch/AgentRuntime.cpp) · [IOCTL 응답 작성](../../Kernel/Private/DeviceControl/DeviceControl.cpp)
 
-첫 드롭부터 마지막 드롭까지 문맥 전환을 대조하면 조회 스레드는 **1,043.613ms(97.47%)** 동안 실행 가능한 `Ready` 상태로 CPU를 기다렸습니다. 그 시간에 1,585건이 유실됐습니다. 같은 구간에서 작업 관리자가 두 논리 CPU의 전체 실행 시간 중 61.36%를 사용했습니다. [조회 스레드 문맥 전환](../../../WPR%20Files/analysis-1212-200656/switches.csv)
+첫 드롭부터 마지막 드롭까지 문맥 전환을 대조하면 조회 스레드는 **1,043.613ms(97.47%)** 동안 실행 가능한 `Ready` 상태로 CPU를 기다렸습니다. 그 시간에 1,585건이 유실됐습니다. 같은 구간에서 작업 관리자가 두 논리 CPU의 전체 실행 시간 중 61.36%를 사용했습니다. 조회 스레드 문맥 전환 `switches.csv`
 
 다음 표는 첫 드롭이 발생한 실행 공백과 이후 유실 구간에서 80ms 이상 이어진 공백을 보여 줍니다. 각 행은 스레드가 실행을 멈춘 시각부터 다시 실행될 때까지 집계했습니다. 이들 구간에서는 커널 인출이 한 건도 없었습니다.
 
@@ -121,13 +121,13 @@ Cleanup은 `PostCleanup`에서 `OnPostOperationCallbackImpl`을 거쳤고 Close�
 | 22628 | 20:06:15.792749 | 224.641 | 223.057 | 1.584 |
 | 22635 | 20:06:16.170684 | 203.381 | 200.671 | 2.710 |
 
-요청 22628에서는 20:06:15.793879에 실행 할당 시간이 끝났고(`WrQuantumEnd`), 20:06:16.016936에 다시 실행됐습니다. 이 223.057ms 동안 삽입 시도가 890건 있었고 인출은 0건, 유실은 352건이었습니다. 요청 시작부터 응답까지의 경과 시간 중 99.29%를 스케줄링 대기가 차지했습니다. 나머지 1.584ms에는 사용자 모드와 커널 모드의 실행이 함께 포함됩니다. [요청별 응답 시간](../../../WPR%20Files/analysis-1212-200656/ioctl.csv)
+요청 22628에서는 20:06:15.793879에 실행 할당 시간이 끝났고(`WrQuantumEnd`), 20:06:16.016936에 다시 실행됐습니다. 이 223.057ms 동안 삽입 시도가 890건 있었고 인출은 0건, 유실은 352건이었습니다. 요청 시작부터 응답까지의 경과 시간 중 99.29%를 스케줄링 대기가 차지했습니다. 나머지 1.584ms에는 사용자 모드와 커널 모드의 실행이 함께 포함됩니다. 요청별 응답 시간 `ioctl.csv`
 
 ## 조회 스레드의 우선순위
 
 조회 스레드가 CPU에 들어올 때의 우선순위는 실행 시간 27.089ms 중 23.506ms에서 8, 나머지 3.583ms에서 11이었습니다. 프로세스가 `NORMAL_PRIORITY_CLASS`라면 스레드의 기본 우선순위는 `THREAD_PRIORITY_NORMAL`에서 8, `THREAD_PRIORITY_ABOVE_NORMAL`에서 9, `THREAD_PRIORITY_HIGHEST`에서 10입니다. Windows는 실행 중 우선순위를 조정할 수 있으므로 문맥 전환에 기록된 값과 설정한 기본값은 구분합니다. [Windows 스레드 우선순위](https://learn.microsoft.com/en-us/windows/win32/procthread/scheduling-priorities)
 
-조회 스레드가 `Ready`였던 동안 두 CPU에서 각각 마지막으로 실행을 시작한 스레드의 우선순위를 비교했습니다. 둘 중 낮은 값이 10 미만인 시간은 154.907ms, 10인 시간은 528.582ms였습니다. 기본값을 10으로 높이면 이들 스레드와 CPU를 배정받는 순서가 달라질 수 있습니다. 같은 우선순위의 다른 스레드도 실행 기회를 나누므로 두 시간을 더해 확보 가능한 CPU 시간으로 쓸 수는 없습니다. [문맥 전환 원본](../../../WPR%20Files/analysis-1212-200656/threads.txt)
+조회 스레드가 `Ready`였던 동안 두 CPU에서 각각 마지막으로 실행을 시작한 스레드의 우선순위를 비교했습니다. 둘 중 낮은 값이 10 미만인 시간은 154.907ms, 10인 시간은 528.582ms였습니다. 기본값을 10으로 높이면 이들 스레드와 CPU를 배정받는 순서가 달라질 수 있습니다. 같은 우선순위의 다른 스레드도 실행 기회를 나누므로 두 시간을 더해 확보 가능한 CPU 시간으로 쓸 수는 없습니다. 문맥 전환 원본 `threads.txt`
 
 유실 구간에서 조회 스레드는 27.089ms 동안 3,423건을 꺼냈습니다. 같은 비용으로 1,613건을 더 꺼낸다고 가정하면 약 12.8ms가 필요합니다. 이 계산은 추가 작업량의 규모만 보여 줍니다. Create 큐가 가득 찬 뒤에 CPU를 더 받아도 이미 실패한 삽입은 복구되지 않습니다. **우선순위 변경에 따른 유실 감소율은 이번 기록만으로 알 수 없습니다.**
 
