@@ -11,12 +11,6 @@
       "displayName": "Windows MSVC x64",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
-      "cacheVariables": {
-        "CMAKE_GENERATOR_INSTANCE": {
-          "type": "PATH",
-          "value": "C:/Program Files/Microsoft Visual Studio/2022/Community"
-        }
-      },
       "binaryDir": "${sourceDir}/.build/${presetName}"
     }
   ],

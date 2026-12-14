@@ -21,6 +21,10 @@ Argus는 Windows x64에서 게임 프로세스를 보호하고 시스템 활동�
 
 ## 1. Quick Start
 
+Visual Studio 2022의 Community, Professional, Enterprise 에디션 모두 같은 `windows-msvc-x64` 프리셋을 사용합니다. C++ 빌드 도구와 WDK를 설치하면 CMake가 처음 구성할 때 Visual Studio 2022 설치 경로를 자동으로 선택합니다.
+
+여러 에디션이 설치된 PC에서 특정 설치본을 선택하려면 아래 구성 명령에 `-DCMAKE_GENERATOR_INSTANCE="<Visual Studio 설치 경로>"`를 추가합니다. 기존 빌드 폴더에 다른 에디션이 설정되어 있다면 먼저 `.build/windows-msvc-x64` 폴더의 이름을 바꾼 뒤 다시 구성합니다.
+
 1. `Argus/` 디렉터리에서 CMake 환경을 구성하고 Debug 빌드를 실행합니다.
 
    ```powershell
