@@ -1,11 +1,8 @@
 #pragma once
 
+#include "Agent/Public/Misc/Defines.h"
 #include "Core/Public/Policy/RuleTypes.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterRuleProtocol.h"
-
-#include <cstdint>
-#include <string>
-#include <vector>
 
 namespace Argus::Rules
 {

@@ -1,8 +1,7 @@
 #pragma once
 
-#include <Windows.h>
+#include "Agent/Public/Misc/Defines.h"
 #include "Core/Public/DeviceControl/Protocols/ObjectOperationNotifyProtocol.h"
-#include <vector>
 
 namespace Argus::Agent
 {

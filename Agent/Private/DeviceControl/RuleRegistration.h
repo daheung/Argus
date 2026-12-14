@@ -1,7 +1,6 @@
 #pragma once
 
-#include <Windows.h>
-#include <string>
+#include "Agent/Public/Misc/Defines.h"
 
 namespace Argus::Agent
 {

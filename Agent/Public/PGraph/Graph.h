@@ -1,10 +1,5 @@
 #pragma once
 
-#include "Kernel/Public/Misc/KernelTypes.h"
-#include "Kernel/Public/Containers/KrnlContainerForward.h"
-#include "Kernel/Public/Containers/KrnlArray.h"
-#include "Kernel/Public/Containers/KrnlSmartPointerFwd.h"
-#include "Kernel/Public/Containers/KrnlSmartPointer.h"
 #include "Agent/Public/PGraph/GraphNode.h"
 
 namespace Argus::Graph
@@ -16,17 +11,7 @@ namespace Argus::Graph
         uint64 From; // Source output pin ID
         uint64 To;   // Target input pin ID
     };
-}
 
-template <>
-struct TIsTriviallyRelocatable<Argus::Graph::FPGraphNode>
-{
-    // The owner contains one node pointer; its empty deleter has no state.
-    static constexpr bool Value = true;
-};
-
-namespace Argus::Graph
-{
     class FPGraph
     {
         friend class FPGraphCompiler;
@@ -44,29 +29,29 @@ namespace Argus::Graph
         NODISCARD FORCEINLINE bool IsCompiled() const noexcept { return bCompiled; }
 
         template <auto NodeFunction>
-        NODISCARD FORCEINLINE bool CreateNodeFrom(uint32& OutNodeId, FPGraphNodeBase<EPoolType::NonPaged>*& OutGraphNode) noexcept
+        NODISCARD FORCEINLINE bool CreateNodeFrom(uint32& OutNodeId, FPGraphNodeBase*& OutGraphNode) noexcept
         {
             return CreateNodeImpl<TFunctionNode<NodeFunction>>(OutNodeId, OutGraphNode);
         }
 
         template <EPGNodeOperatorType Op>
-        NODISCARD FORCEINLINE bool CreateNodeOperator(uint32& OutNodeId, FPGraphNodeBase<EPoolType::NonPaged>*& OutGraphNode) noexcept
+        NODISCARD FORCEINLINE bool CreateNodeOperator(uint32& OutNodeId, FPGraphNodeBase*& OutGraphNode) noexcept
         {
             return CreateNodeImpl<TOperatorNode<Op>>(OutNodeId, OutGraphNode);
         }
 
         template <typename T>
-        NODISCARD FORCEINLINE bool CreateNodeLiteral(T Value, uint32& OutNodeId, FPGraphNodeBase<EPoolType::NonPaged>*& OutGraphNode) noexcept
+        NODISCARD FORCEINLINE bool CreateNodeLiteral(T Value, uint32& OutNodeId, FPGraphNodeBase*& OutGraphNode) noexcept
         {
             using FValue = typename TRemoveCVReference<T>::Type;
-            return CreateNodeImpl<TLiteralNode<FValue>>(OutNodeId, OutGraphNode, MoveTempIfPossible(Value));
+            return CreateNodeImpl<TLiteralNode<FValue>>(OutNodeId, OutGraphNode, std::move(Value));
         }
 
         // External inputs have one parameter node per zero-based index. The
         // compiler requires indices to be unique and contiguous from zero.
         template <typename T>
         NODISCARD FORCEINLINE bool CreateNodeParameter(uint32 ParameterIndex, uint32& OutNodeId,
-            FPGraphNodeBase<EPoolType::NonPaged>*& OutGraphNode) noexcept
+            FPGraphNodeBase*& OutGraphNode) noexcept
         {
             using FValue = typename TRemoveCVReference<T>::Type;
             return CreateNodeImpl<TParameterNode<FValue>>(OutNodeId, OutGraphNode, ParameterIndex);
@@ -82,7 +67,7 @@ namespace Argus::Graph
 
         NODISCARD FORCEINLINE bool ConnectNodeFromLiteralBy(uint32 GraphNodeId, uint32 GraphNodePinIndex, uint32 LiteralGraphNodeId) noexcept
         {
-            const FPGraphNodeBase<EPoolType::NonPaged>* LiteralNode = FindNode(LiteralGraphNodeId);
+            const FPGraphNodeBase* LiteralNode = FindNode(LiteralGraphNodeId);
             if (LiteralNode == nullptr || LiteralNode->GetNodeType() != EPGNodeType::Literal)
             {
                 return false;
@@ -93,7 +78,7 @@ namespace Argus::Graph
 
         NODISCARD FORCEINLINE uint32 GetConnectionCount() const noexcept
         {
-            return static_cast<uint32>(Connections.Num());
+            return static_cast<uint32>(Connections.size());
         }
 
         NODISCARD FORCEINLINE bool GetConnection(uint32 Index, FPGraphNodeConnection& OutConnection) const noexcept
@@ -109,20 +94,20 @@ namespace Argus::Graph
         }
 
     public:
-        NODISCARD FORCEINLINE bool GetNode(uint32 NodeId, const FPGraphNodeBase<EPoolType::NonPaged>*& OutNode) const noexcept
+        NODISCARD FORCEINLINE bool GetNode(uint32 NodeId, const FPGraphNodeBase*& OutNode) const noexcept
         {
             OutNode = FindNode(NodeId);
             return OutNode != nullptr;
         }
 
-        NODISCARD FORCEINLINE bool GetNodeFrom(uint64 PinId, const FPGraphNodeBase<EPoolType::NonPaged>*& OutNode) const noexcept
+        NODISCARD FORCEINLINE bool GetNodeFrom(uint64 PinId, const FPGraphNodeBase*& OutNode) const noexcept
         {
             return GetNode(static_cast<uint32>(PinId >> 32), OutNode);
         }
 
         NODISCARD FORCEINLINE uint64 FindOutputPinId(uint64 InputPinId) const noexcept
         {
-            for (int32 Index = 0; Index < Connections.Num(); ++Index)
+            for (size_t Index = 0; Index < Connections.size(); ++Index)
             {
                 if (InputPinId == Connections[Index].To)
                 {
@@ -136,7 +121,7 @@ namespace Argus::Graph
         // Returns the first input pin connected to SourceOutputPinId, or INDEX_NONE.
         NODISCARD FORCEINLINE uint64 FindInputPinId(uint64 OutputPinId) const noexcept
         {
-            for (int32 Index = 0; Index < Connections.Num(); ++Index)
+            for (size_t Index = 0; Index < Connections.size(); ++Index)
             {
                 if (OutputPinId == Connections[Index].From)
                 {
@@ -148,15 +133,14 @@ namespace Argus::Graph
         }
 
     private:
-        NODISCARD FORCEINLINE const FPGraphNodeBase<EPoolType::NonPaged>* FindNode(uint32 NodeId) const noexcept
+        NODISCARD FORCEINLINE const FPGraphNodeBase* FindNode(uint32 NodeId) const noexcept
         {
-            for (int32 Index = 0; Index < Nodes.Num(); ++Index)
+            for (size_t Index = 0; Index < Nodes.size(); ++Index)
             {
-                const auto* Node = Nodes[Index].Get();
+                const auto* Node = Nodes[Index].get();
                 if (Node == nullptr)
                 {
                     // Unexpected node.
-                    CORE_CHECK(false);
                     return nullptr;
                 }
 
@@ -171,15 +155,13 @@ namespace Argus::Graph
 
         // A new Source -> Target edge is cyclic when Target already reaches Source.
         NODISCARD FORCEINLINE bool HasPath(uint32 StartNodeId, uint32 EndNodeId, bool& OutHasPath) const noexcept
+        try
         {
             OutHasPath = false;
-            TNonPageArray<uint32> Reachable;
-            if (Reachable.Push(StartNodeId) == INDEX_NONE)
-            {
-                return false;
-            }
+            std::vector<uint32> Reachable;
+            Reachable.push_back(StartNodeId);
 
-            for (int32 Index = 0; Index < Reachable.Num(); ++Index)
+            for (size_t Index = 0; Index < Reachable.size(); ++Index)
             {
                 const uint32 CurrentNodeId = Reachable[Index];
                 if (CurrentNodeId == EndNodeId)
@@ -188,7 +170,7 @@ namespace Argus::Graph
                     return true;
                 }
 
-                for (int32 EdgeIndex = 0; EdgeIndex < Connections.Num(); ++EdgeIndex)
+                for (size_t EdgeIndex = 0; EdgeIndex < Connections.size(); ++EdgeIndex)
                 {
                     const FPGraphNodeConnection& Edge = Connections[EdgeIndex];
                     if (static_cast<uint32>(Edge.From >> 32) != CurrentNodeId)
@@ -198,7 +180,7 @@ namespace Argus::Graph
 
                     const uint32 NextNode = static_cast<uint32>(Edge.To >> 32);
                     bool bSeen = false;
-                    for (int32 SeenIndex = 0; SeenIndex < Reachable.Num(); ++SeenIndex)
+                    for (size_t SeenIndex = 0; SeenIndex < Reachable.size(); ++SeenIndex)
                     {
                         if (Reachable[SeenIndex] == NextNode)
                         {
@@ -206,59 +188,58 @@ namespace Argus::Graph
                             break;
                         }
                     }
-                    if (!bSeen && Reachable.Push(NextNode) == INDEX_NONE)
+                    if (!bSeen)
                     {
-                        return false;
+                        Reachable.push_back(NextNode);
                     }
                 }
             }
             return true;
         }
+        catch (const std::bad_alloc&)
+        {
+            return false;
+        }
 
         template <typename NodeType, typename... ArgsType>
-        NODISCARD bool CreateNodeImpl(uint32& OutNodeId, FPGraphNodeBase<EPoolType::NonPaged>*& OutNode, ArgsType&&... Args) noexcept
+        NODISCARD bool CreateNodeImpl(uint32& OutNodeId, FPGraphNodeBase*& OutNode, ArgsType&&... Args) noexcept
+        try
         {
             if (bCompiled || NextNodeId == 0)
             {
                 return false;
             }
 
-            NodeType* NewNode = FKrnlMemory::MallocAlignment<EPoolType::NonPaged, NodeType>('NGPg');
-            if (NewNode == nullptr)
+            auto Owner = std::make_unique<NodeType>(NextNodeId, std::forward<ArgsType>(Args)...);
+            if (!TGraphNodeBuilder<NodeType>::Build(*Owner))
             {
                 return false;
             }
 
-            ConstructItem(NewNode, NextNodeId, Forward<ArgsType>(Args)...);
-
-            FPGraphNode Owner(NewNode, FGraphNodeDeleter{});
-            if (!TGraphNodeBuilder<NodeType>::Build(*NewNode))
-            {
-                return false;
-            }
-
-            FPGraphNodeBase<EPoolType::NonPaged>* NodeView = Owner.Get();
-            if (Nodes.Push(MoveTemp(Owner)) == INDEX_NONE)
-            {
-                return false;
-            }
+            auto* NodeView = Owner.get();
+            Nodes.push_back(std::move(Owner));
 
             OutNodeId = NextNodeId++;
             OutNode = NodeView;
             return true;
         }
+        catch (const std::bad_alloc&)
+        {
+            return false;
+        }
 
         NODISCARD FORCEINLINE bool ConnectBy(
             uint32 SourceNodeId, uint32 SourcePinIndex,
             uint32 TargetNodeId, uint32 TargetPinIndex) noexcept
+        try
         {
             if (bCompiled || SourceNodeId == TargetNodeId)
             {
                 return false;
             }
 
-            const FPGraphNodeBase<EPoolType::NonPaged>* Source = FindNode(SourceNodeId);
-            const FPGraphNodeBase<EPoolType::NonPaged>* Target = FindNode(TargetNodeId);
+            const FPGraphNodeBase* Source = FindNode(SourceNodeId);
+            const FPGraphNodeBase* Target = FindNode(TargetNodeId);
             FPGraphNodePin SourcePin{};
             FPGraphNodePin TargetPin{};
             if (Source == nullptr || Target == nullptr ||
@@ -271,7 +252,7 @@ namespace Argus::Graph
 
             const uint64 SourcePinId = SourcePin.PinId;
             const uint64 TargetPinId = TargetPin.PinId;
-            for (int32 Index = 0; Index < Connections.Num(); ++Index)
+            for (size_t Index = 0; Index < Connections.size(); ++Index)
             {
                 if (Connections[Index].To == TargetPinId)
                 {
@@ -285,13 +266,18 @@ namespace Argus::Graph
                 return false;
             }
 
-            return Connections.Push({ SourcePinId, TargetPinId }) != INDEX_NONE;
+            Connections.push_back({ SourcePinId, TargetPinId });
+            return true;
+        }
+        catch (const std::bad_alloc&)
+        {
+            return false;
         }
 
 
     private:
-        TNonPageArray<FPGraphNode> Nodes;
-        TNonPageArray<FPGraphNodeConnection> Connections;
+        std::vector<FPGraphNode> Nodes;
+        std::vector<FPGraphNodeConnection> Connections;
         uint32 NextNodeId = 1;
         mutable bool bCompiled = false;
     };

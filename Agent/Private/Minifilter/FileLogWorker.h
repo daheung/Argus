@@ -1,10 +1,7 @@
 #pragma once
 
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Minifilter/FileEvents.h"
-#include <condition_variable>
-#include <deque>
-#include <mutex>
-#include <thread>
 
 namespace Argus::Agent
 {

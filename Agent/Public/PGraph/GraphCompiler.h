@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Kernel/Public/Misc/KernelTypes.h"
-#include "Kernel/Public/Containers/KrnlArray.h"
 #include "Agent/Public/PGraph/Graph.h"
 #include "Agent/Public/PGraph/GraphExecutionContext.h"
 
@@ -26,7 +24,7 @@ namespace Argus::Graph
     class FPGraphCompiler
     {
     public:
-        // Bounds also limit compilation work and temporary nonpaged allocations.
+        // Bounds also limit compilation work and temporary storage.
         static constexpr int32 MaxNodes = 8192;
         static constexpr int32 MaxConnections = 16384;
         static constexpr int32 MaxInputPins = 16384;
@@ -38,7 +36,7 @@ namespace Argus::Graph
          * is not necessarily a postfix stack program.
          */
         static EPGraphCompileStatus BuildExecutionOrder(
-            const FPGraph& Graph, TNonPageArray<uint32>& OutNodeIds) noexcept;
+            const FPGraph& Graph, std::vector<uint32>& OutNodeIds) noexcept;
 
         /**
          * Validates the source graph before bytecode generation. Bytecode,
@@ -51,14 +49,14 @@ namespace Argus::Graph
             FPExecutableGraphContext& OutExecutableGraphContext) noexcept;
 
     private:
-        using FNode = FPGraphNodeBase<EPoolType::NonPaged>;
+        using FNode = FPGraphNodeBase;
 
         struct FCheckedGraph
         {
             uint32 RootId = 0;
             uint32 ParameterCount = 0;
-            TNonPageArray<uint32> InputOffsets;
-            TNonPageArray<uint32> Sources;
+            std::vector<uint32> InputOffsets;
+            std::vector<uint32> Sources;
         };
 
         // Assumes FPGraph contains no cycles. Validates pins, connections,
@@ -101,9 +99,9 @@ namespace Argus::Graph
             bool bHasRoot = false;
             bool bHasOutParamater = false;
 
-            for (int32 Index = 0; Index < Graph.Nodes.Num(); ++Index)
+            for (size_t Index = 0; Index < Graph.Nodes.size(); ++Index)
             {
-                const FNode* Node = Graph.Nodes[Index].Get();
+                const FNode* Node = Graph.Nodes[Index].get();
                 if (Node == nullptr)
                 {
                     return nullptr;
@@ -130,15 +128,15 @@ namespace Argus::Graph
 
         // HasConsumer is indexed by NodeId - 1 and contains one entry per node.
         // A valid expression graph has exactly one unused output: the root.
-        static bool FindRoot(const FPGraph& Graph, const TNonPageArray<uint8>& HasConsumer, uint32& OutRootId) noexcept;
+        static bool FindRoot(const FPGraph& Graph, const std::vector<uint8>& HasConsumer, uint32& OutRootId) noexcept;
 
         // Iterator receives each node and the graph; false means a null node.
         template <typename IteratorType>
         static FORCEINLINE bool ForEach(const FPGraph& Graph, IteratorType&& Iterator) noexcept
         {
-            for (int32 Index = 0; Index < Graph.Nodes.Num(); ++Index)
+            for (size_t Index = 0; Index < Graph.Nodes.size(); ++Index)
             {
-                const FNode* Node = Graph.Nodes[Index].Get();
+                const FNode* Node = Graph.Nodes[Index].get();
                 if (Node == nullptr)
                 {
                     return false;
@@ -155,6 +153,7 @@ namespace Argus::Graph
         // IteratorType = [...](const FNode* Node, const FNode* Parent, const FPGraph& Graph) -> void { ...; }
         template <EPGraphOrderType OrderType, typename IteratorType>
         static FORCEINLINE bool ForEachOrder(const FPGraph& Graph, IteratorType&& Iterator) noexcept
+        try
         {
             if constexpr (OrderType != EPGraphOrderType::PostOrder)
             {
@@ -175,33 +174,19 @@ namespace Argus::Graph
                     const FNode* Parent;
                 };
 
-                const int32 NodeCount = Graph.Nodes.Num();
-                TNonPageArray<uint8> State;
-                TNonPageArray<FFrame> Frames;
-                if (State.Initialize(NodeCount) != EContainerStatus::Success ||
-                    Frames.Initialize(NodeCount) != EContainerStatus::Success)
-                {
-                    return false;
-                }
-                for (int32 Index = 0; Index < NodeCount; ++Index)
-                {
-                    if (State.Push(0) == INDEX_NONE)
-                    {
-                        return false;
-                    }
-                }
+                const size_t NodeCount = Graph.Nodes.size();
+                std::vector<uint8> State(NodeCount);
+                std::vector<FFrame> Frames;
+                Frames.reserve(NodeCount);
 
                 const uint32 RootIndex = Checked.RootId - 1;
                 State[RootIndex] = 1;
-                if (Frames.Push({ RootIndex, 0, nullptr }) == INDEX_NONE)
-                {
-                    return false;
-                }
+                Frames.push_back({ RootIndex, 0, nullptr });
 
                 int32 VisitedCount = 0;
-                while (!Frames.IsEmpty())
+                while (!Frames.empty())
                 {
-                    FFrame& Frame = Frames.Last();
+                    FFrame& Frame = Frames.back();
                     const uint32 NodeIndex = Frame.NodeIndex;
                     const uint32 FirstInput = Checked.InputOffsets[NodeIndex];
                     const uint32 InputCount = Checked.InputOffsets[NodeIndex + 1] - FirstInput;
@@ -216,22 +201,23 @@ namespace Argus::Graph
                         if (State[SourceIndex] == 0)
                         {
                             State[SourceIndex] = 1;
-                            if (Frames.Push({ SourceIndex, 0, Graph.Nodes[NodeIndex].Get() }) == INDEX_NONE)
-                            {
-                                return false;
-                            }
+                            Frames.push_back({ SourceIndex, 0, Graph.Nodes[NodeIndex].get() });
                         }
                         continue;
                     }
 
                     State[NodeIndex] = 2;
-                    ::Invoke(Iterator, Graph.Nodes[NodeIndex].Get(), Frame.Parent, Graph);
+                    ::Invoke(Iterator, Graph.Nodes[NodeIndex].get(), Frame.Parent, Graph);
                     ++VisitedCount;
-                    Frames.Pop(false);
+                    Frames.pop_back();
                 }
 
                 return VisitedCount == NodeCount;
             }
+        }
+        catch (const std::bad_alloc&)
+        {
+            return false;
         }
     };
 }

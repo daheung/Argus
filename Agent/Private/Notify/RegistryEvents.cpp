@@ -1,6 +1,6 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Notify/RegistryEvents.h"
 #include "Agent/Private/Logging/AgentLog.h"
-#include <cstring>
 
 namespace Argus::Agent
 {

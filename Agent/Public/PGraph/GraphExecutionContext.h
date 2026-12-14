@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Kernel/Public/Misc/KernelTypes.h"
+#include "Core/Public/Misc/Types.h"
 
 namespace Argus::Graph
 {

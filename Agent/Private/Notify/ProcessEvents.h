@@ -1,9 +1,7 @@
 #pragma once
 
-#include <Windows.h>
+#include "Agent/Public/Misc/Defines.h"
 #include "Core/Public/DeviceControl/Protocols/ProcessNotifyProtocol.h"
-#include <vector>
-#include <unordered_map>
 
 namespace Argus::Agent
 {

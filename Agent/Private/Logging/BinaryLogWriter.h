@@ -1,10 +1,7 @@
 #pragma once
 
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Logging/LogSerializer.h"
-#include <atomic>
-#include <cstdio>
-#include <mutex>
-#include <string>
 
 namespace Argus::Agent
 {

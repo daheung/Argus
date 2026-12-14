@@ -1,11 +1,8 @@
 #pragma once
 
-#include <Windows.h>
+#include "Agent/Public/Misc/Defines.h"
 #include "Core/Public/Misc/Types.h"
 #include "Agent/Private/Logging/LogSerializer.h"
-#include <cstdio>
-#include <cstdarg>
-#include <string>
 
 namespace Argus::Agent
 {

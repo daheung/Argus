@@ -1,8 +1,5 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/PolicyInterpreter/RuleYaml.h"
-#include <algorithm>
-#include <cctype>
-#include <stdexcept>
-#include <utility>
 
 namespace Argus::Rules::Yaml
 {

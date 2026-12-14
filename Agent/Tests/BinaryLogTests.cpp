@@ -1,3 +1,4 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Logging/AgentLog.h"
 #include "Agent/Private/Logging/AgentTrace.h"
 #include "Agent/Private/Logging/BinaryLogReader.h"
@@ -7,9 +8,6 @@
 #include "Agent/Private/Notify/ImageThreadEvents.h"
 #include "Agent/Private/Notify/ProcessEvents.h"
 #include "Agent/Private/Notify/RegistryEvents.h"
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 
 TRACELOGGING_DEFINE_PROVIDER(GArgusAgentTrace, "Argus.Agent.LogTests",
 	(0x6880d5ed, 0x3416, 0x4321, 0x92, 0x27, 0x0c, 0x1b, 0x8a, 0xc0, 0x6b, 0xf5));

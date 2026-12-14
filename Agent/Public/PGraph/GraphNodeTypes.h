@@ -1,8 +1,7 @@
 #pragma once
 
+#include "Agent/Public/Misc/Defines.h"
 #include "Core/Public/Templates/TypeTraits.h"
-#include "Kernel/Public/Misc/KernelTypes.h"
-#include "Kernel/Public/Containers/KrnlContainerForward.h"
 
 namespace Argus::Graph
 {
@@ -24,6 +23,7 @@ namespace Argus::Graph
 
     enum class EPGNodePinType : uint8
     {
+        Unknown,
         Bool,
         Int8, 
         UInt8,
@@ -33,11 +33,12 @@ namespace Argus::Graph
         UInt32,
         Int64, 
         UInt64,
-        PageString,
+        String,
     };
 
     enum class EPGNodePinDirection : uint8
     {
+        DirectionUnset,
         DirectionInput,
         DirectionOutput
     };
@@ -54,7 +55,7 @@ namespace Argus::Graph
     template <> struct TPGNodePinTypeTraits<uint32     > { using Type = uint32     ; static constexpr EPGNodePinType NodeType = EPGNodePinType::UInt32; };
     template <> struct TPGNodePinTypeTraits<int64      > { using Type = int64      ; static constexpr EPGNodePinType NodeType = EPGNodePinType::Int64; };
     template <> struct TPGNodePinTypeTraits<uint64     > { using Type = uint64     ; static constexpr EPGNodePinType NodeType = EPGNodePinType::UInt64; };
-    template <> struct TPGNodePinTypeTraits<FPageString> { using Type = FPageString; static constexpr EPGNodePinType NodeType = EPGNodePinType::PageString; };
+    template <> struct TPGNodePinTypeTraits<std::wstring> { using Type = std::wstring; static constexpr EPGNodePinType NodeType = EPGNodePinType::String; };
 
     template<typename FuncType>
     struct TFunctionInvoker
@@ -62,7 +63,7 @@ namespace Argus::Graph
     public:
         using FunctionTraits = TFunctionTraits<FuncType>;
         using ReturnType = typename FunctionTraits::ReturnType;
-        using ArgumentTypes = typename FunctionTraits::ArgumentTypes;
+        using ArgumentTypes = typename FunctionTraits::ArgumentsTypes;
 
         template <typename TInputs>
         static FORCEINLINE ReturnType Invoke(FuncType Func, TInputs& Inputs)

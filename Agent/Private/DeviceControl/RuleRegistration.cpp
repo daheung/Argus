@@ -1,8 +1,8 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/DeviceControl/RuleRegistration.h"
 #include "Agent/Private/Logging/AgentLog.h"
 #include "Agent/Private/PolicyInterpreter/Rules.h"
 #include "Core/Public/DeviceControl/DeviceControlDefines.h"
-#include <ShlObj.h>
 
 namespace Argus::Agent
 {

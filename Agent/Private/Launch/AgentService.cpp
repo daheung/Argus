@@ -1,7 +1,7 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Launch/AgentService.h"
 #include "Agent/Private/Launch/AgentRuntime.h"
 #include "Agent/Private/Logging/AgentLog.h"
-#include <atomic>
 
 namespace Argus::Agent
 {

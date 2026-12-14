@@ -1,7 +1,7 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Minifilter/FileLogWorker.h"
 #include "Agent/Private/Logging/AgentLog.h"
 #include "Agent/Private/Logging/AgentTrace.h"
-#include <utility>
 
 namespace Argus::Agent
 {

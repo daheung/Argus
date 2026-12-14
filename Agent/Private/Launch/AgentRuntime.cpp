@@ -1,3 +1,4 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Launch/AgentRuntime.h"
 #include "Agent/Private/Logging/AgentLog.h"
 #include "Agent/Private/Launch/AgentService.h"
@@ -11,8 +12,6 @@
 #include "Agent/Private/DeviceControl/RuleRegistration.h"
 #include "Core/Public/DeviceControl/DeviceControlDefines.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterAgentProtocol.h"
-#include <cstring>
-#include <system_error>
 
 TRACELOGGING_DEFINE_PROVIDER(GArgusAgentTrace, "Argus.Agent",
 	(0xca079dd5, 0xcb28, 0x4484, 0xae, 0x27, 0x0c, 0x1b, 0x8a, 0xc0, 0x6b, 0xf5));
@@ -56,7 +55,7 @@ namespace Argus::Agent
 	constexpr size_t FltMaxBufferBytes = 1024u * 1024u;
 	constexpr uint32 AgentMajorVersion = 1;
 	constexpr uint32 AgentMinorVersion = 6;
-	constexpr uint32 AgentPatchVersion = 2;
+	constexpr uint32 AgentPatchVersion = 3;
 	bool IsStopRequested(HANDLE StopEvent) noexcept
 	{
 		return HasServiceLogFailed() || (StopEvent != nullptr && WaitForSingleObject(StopEvent, 0) == WAIT_OBJECT_0);

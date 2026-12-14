@@ -1,6 +1,5 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/PolicyInterpreter/RuleMapping.h"
-#include <map>
-#include <stdexcept>
 
 namespace Argus::Rules
 {

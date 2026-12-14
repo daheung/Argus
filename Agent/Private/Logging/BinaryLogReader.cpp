@@ -1,7 +1,7 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Logging/BinaryLogReader.h"
 #include "Agent/Public/Logging/Records/FileLogRecords.h"
 #include "Agent/Public/Logging/Records/NotifyLogRecords.h"
-#include <cstring>
 
 namespace Argus::Agent
 {

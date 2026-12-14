@@ -1,10 +1,8 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Launch/AgentRuntime.h"
 #include "Agent/Private/Launch/AgentService.h"
 #include "Agent/Private/Logging/BinaryLogReader.h"
 #include "Agent/Private/PolicyInterpreter/Rules.h"
-#include <cstdio>
-#include <cwchar>
-#include <share.h>
 
 static int ValidateLog(const wchar_t* Path)
 {

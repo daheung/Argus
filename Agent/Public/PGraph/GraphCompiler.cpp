@@ -4,7 +4,7 @@ namespace Argus::Graph
 {
     namespace
     {
-        using FNode = FPGraphNodeBase<EPoolType::NonPaged>;
+        using FNode = FPGraphNodeBase;
 
         struct FVisitFrame
         {
@@ -19,17 +19,12 @@ namespace Argus::Graph
             Complete,
         };
 
-        EPGraphCompileStatus AllocateStatus(EContainerStatus Status) noexcept
-        {
-            return Status == EContainerStatus::SizeOverflow
-                ? EPGraphCompileStatus::LimitExceeded : EPGraphCompileStatus::AllocationFailed;
-        }
     }
 
-    bool FPGraphCompiler::FindRoot(const FPGraph& Graph, const TNonPageArray<uint8>& HasConsumer, uint32& OutRootId) noexcept
+    bool FPGraphCompiler::FindRoot(const FPGraph& Graph, const std::vector<uint8>& HasConsumer, uint32& OutRootId) noexcept
     {
         OutRootId = 0;
-        if (Graph.Nodes.Num() == 0 || HasConsumer.Num() != Graph.Nodes.Num())
+        if (Graph.Nodes.size() == 0 || HasConsumer.size() != Graph.Nodes.size())
         {
             return false;
         }
@@ -39,7 +34,7 @@ namespace Argus::Graph
             [&](const FNode* Node, const FPGraph&) noexcept
             {
                 const uint32 NodeId = Node->GetNodeId();
-                if (NodeId == 0 || NodeId > static_cast<uint32>(HasConsumer.Num()))
+                if (NodeId == 0 || NodeId > static_cast<uint32>(HasConsumer.size()))
                 {
                     bInvalid = true;
                     return;
@@ -67,9 +62,10 @@ namespace Argus::Graph
 
     EPGraphCompileStatus FPGraphCompiler::CheckGraph(
         const FPGraph& Graph, FCheckedGraph& OutChecked) noexcept
+    try
     {
-        const int32 NodeCount = Graph.Nodes.Num();
-        const int32 EdgeCount = Graph.Connections.Num();
+        const size_t NodeCount = Graph.Nodes.size();
+        const size_t EdgeCount = Graph.Connections.size();
         if (NodeCount == 0)
         {
             return EPGraphCompileStatus::InvalidGraph;
@@ -81,38 +77,17 @@ namespace Argus::Graph
 
         // IDs are assigned consecutively and nodes cannot be removed. Verify
         // that invariant before using an ID as an array index.
-        TNonPageArray<uint32>& InputOffsets = OutChecked.InputOffsets;
-        TNonPageArray<uint32>& Sources = OutChecked.Sources;
-        TNonPageArray<uint8> HasConsumer;
-        TNonPageArray<uint8> ParameterSeen;
-        EContainerStatus InitStatus = InputOffsets.Initialize(NodeCount + 1);
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-        InitStatus = HasConsumer.Initialize(NodeCount);
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-        InitStatus = ParameterSeen.Initialize(NodeCount);
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-        for (int32 Index = 0; Index < NodeCount; ++Index)
-        {
-            if (ParameterSeen.Push(0) == INDEX_NONE)
-            {
-                return EPGraphCompileStatus::AllocationFailed;
-            }
-        }
+        std::vector<uint32>& InputOffsets = OutChecked.InputOffsets;
+        std::vector<uint32>& Sources = OutChecked.Sources;
+        std::vector<uint8> HasConsumer(NodeCount);
+        std::vector<uint8> ParameterSeen(NodeCount);
+        InputOffsets.reserve(NodeCount + 1);
 
         uint32 TotalInputs = 0;
         uint32 ParameterCount = 0;
-        for (int32 NodeIndex = 0; NodeIndex < NodeCount; ++NodeIndex)
+        for (size_t NodeIndex = 0; NodeIndex < NodeCount; ++NodeIndex)
         {
-            const FNode* Node = Graph.Nodes[NodeIndex].Get();
+            const FNode* Node = Graph.Nodes[NodeIndex].get();
             if (Node == nullptr || Node->GetNodeId() != static_cast<uint32>(NodeIndex + 1))
             {
                 return EPGraphCompileStatus::InvalidGraph;
@@ -141,7 +116,7 @@ namespace Argus::Graph
             if (Node->GetNodeType() == EPGNodeType::Parameter)
             {
                 const auto* ParameterNode =
-                    static_cast<const FPGraphParameterNodeBase<EPoolType::NonPaged>*>(Node);
+                    static_cast<const FPGraphParameterNodeBase*>(Node);
                 const uint32 ParameterIndex = ParameterNode->GetParameterIndex();
                 if (ParameterIndex >= static_cast<uint32>(NodeCount) ||
                     ParameterSeen[ParameterIndex] != 0)
@@ -152,11 +127,7 @@ namespace Argus::Graph
                 ++ParameterCount;
             }
 
-            if (InputOffsets.Push(TotalInputs) == INDEX_NONE ||
-                HasConsumer.Push(0) == INDEX_NONE)
-            {
-                return EPGraphCompileStatus::AllocationFailed;
-            }
+            InputOffsets.push_back(TotalInputs);
 
             for (uint32 PinIndex = 0; PinIndex < InputCount; ++PinIndex)
             {
@@ -192,26 +163,12 @@ namespace Argus::Graph
                 return EPGraphCompileStatus::InvalidGraph;
             }
         }
-        if (InputOffsets.Push(TotalInputs) == INDEX_NONE)
-        {
-            return EPGraphCompileStatus::AllocationFailed;
-        }
-        InitStatus = Sources.Initialize(static_cast<int32>(TotalInputs));
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-        for (uint32 Index = 0; Index < TotalInputs; ++Index)
-        {
-            if (Sources.Push(0) == INDEX_NONE)
-            {
-                return EPGraphCompileStatus::AllocationFailed;
-            }
-        }
+        InputOffsets.push_back(TotalInputs);
+        Sources.resize(TotalInputs);
 
         // GetOutputPin uses an array index. The pin ID encodes its index after
         // the source node's input pins.
-        for (int32 EdgeIndex = 0; EdgeIndex < EdgeCount; ++EdgeIndex)
+        for (size_t EdgeIndex = 0; EdgeIndex < EdgeCount; ++EdgeIndex)
         {
             const FPGraphNodeConnection& Edge = Graph.Connections[EdgeIndex];
             const uint32 SourceId = static_cast<uint32>(Edge.From >> 32);
@@ -223,8 +180,8 @@ namespace Argus::Graph
                 return EPGraphCompileStatus::InvalidGraph;
             }
 
-            const FNode* Source = Graph.Nodes[SourceId - 1].Get();
-            const FNode* Target = Graph.Nodes[TargetId - 1].Get();
+            const FNode* Source = Graph.Nodes[SourceId - 1].get();
+            const FNode* Target = Graph.Nodes[TargetId - 1].get();
             const uint32 TargetPinIndex = static_cast<uint32>(Edge.To);
             const uint32 SourcePinIndex = static_cast<uint32>(Edge.From);
             const uint32 SourceInputCount = Source->GetInputPinCount();
@@ -254,7 +211,7 @@ namespace Argus::Graph
             HasConsumer[SourceId - 1] = 1;
         }
 
-        for (int32 NodeIndex = 0; NodeIndex < NodeCount; ++NodeIndex)
+        for (size_t NodeIndex = 0; NodeIndex < NodeCount; ++NodeIndex)
         {
             for (uint32 Input = InputOffsets[NodeIndex]; Input < InputOffsets[NodeIndex + 1]; ++Input)
             {
@@ -280,9 +237,14 @@ namespace Argus::Graph
         OutChecked.ParameterCount = ParameterCount;
         return EPGraphCompileStatus::Success;
     }
+    catch (const std::bad_alloc&)
+    {
+        return EPGraphCompileStatus::AllocationFailed;
+    }
 
     EPGraphCompileStatus FPGraphCompiler::BuildExecutionOrder(
-        const FPGraph& Graph, TNonPageArray<uint32>& OutNodeIds) noexcept
+        const FPGraph& Graph, std::vector<uint32>& OutNodeIds) noexcept
+    try
     {
         FCheckedGraph Checked;
         const EPGraphCompileStatus CheckStatus = CheckGraph(Graph, Checked);
@@ -291,46 +253,22 @@ namespace Argus::Graph
             return CheckStatus;
         }
 
-        const int32 NodeCount = Graph.Nodes.Num();
-        const TNonPageArray<uint32>& InputOffsets = Checked.InputOffsets;
-        const TNonPageArray<uint32>& Sources = Checked.Sources;
+        const size_t NodeCount = Graph.Nodes.size();
+        const std::vector<uint32>& InputOffsets = Checked.InputOffsets;
+        const std::vector<uint32>& Sources = Checked.Sources;
         const uint32 RootId = Checked.RootId;
-        TNonPageArray<EVisitState> States;
-        TNonPageArray<FVisitFrame> Frames;
-        TNonPageArray<uint32> Order;
-        EContainerStatus InitStatus = States.Initialize(NodeCount);
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-        InitStatus = Frames.Initialize(NodeCount);
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-        InitStatus = Order.Initialize(NodeCount);
-        if (InitStatus != EContainerStatus::Success)
-        {
-            return AllocateStatus(InitStatus);
-        }
-
-        for (int32 Index = 0; Index < NodeCount; ++Index)
-        {
-            if (States.Push(EVisitState::Unseen) == INDEX_NONE)
-            {
-                return EPGraphCompileStatus::AllocationFailed;
-            }
-        }
+        std::vector<EVisitState> States(NodeCount, EVisitState::Unseen);
+        std::vector<FVisitFrame> Frames;
+        std::vector<uint32> Order;
+        Frames.reserve(NodeCount);
+        Order.reserve(NodeCount);
 
         States[RootId - 1] = EVisitState::Visiting;
-        if (Frames.Push({ RootId - 1, 0 }) == INDEX_NONE)
-        {
-            return EPGraphCompileStatus::AllocationFailed;
-        }
+        Frames.push_back({ RootId - 1, 0 });
 
-        while (!Frames.IsEmpty())
+        while (!Frames.empty())
         {
-            FVisitFrame& Frame = Frames.Last();
+            FVisitFrame& Frame = Frames.back();
             const uint32 NodeIndex = Frame.NodeIndex;
             const uint32 InputCount = InputOffsets[NodeIndex + 1] - InputOffsets[NodeIndex];
             if (Frame.NextInput < InputCount)
@@ -344,26 +282,26 @@ namespace Argus::Graph
                 if (States[SourceIndex] == EVisitState::Unseen)
                 {
                     States[SourceIndex] = EVisitState::Visiting;
-                    if (Frames.Push({ SourceIndex, 0 }) == INDEX_NONE)
-                    {
-                        return EPGraphCompileStatus::AllocationFailed;
-                    }
+                    Frames.push_back({ SourceIndex, 0 });
                 }
                 continue;
             }
 
             States[NodeIndex] = EVisitState::Complete;
-            if (Order.Push(NodeIndex + 1) == INDEX_NONE)
-                return EPGraphCompileStatus::AllocationFailed;
-            Frames.Pop(false);
+            Order.push_back(NodeIndex + 1);
+            Frames.pop_back();
         }
-        if (Order.Num() != NodeCount)
+        if (Order.size() != NodeCount)
         {
             return EPGraphCompileStatus::InvalidGraph;
         }
 
-        TNonPageArray<uint32>::Swap(OutNodeIds, Order);
+        OutNodeIds.swap(Order);
         return EPGraphCompileStatus::Success;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return EPGraphCompileStatus::AllocationFailed;
     }
 
     EPGraphCompileStatus FPGraphCompiler::Compile(
@@ -371,10 +309,10 @@ namespace Argus::Graph
         FPExecutableGraph& OutExecutableGraph,
         FPExecutableGraphContext& OutExecutableGraphContext) noexcept
     {
-        CORE_UNREFERENCED_PARAMETER(OutExecutableGraph);
-        CORE_UNREFERENCED_PARAMETER(OutExecutableGraphContext);
+        (void)OutExecutableGraph;
+        (void)OutExecutableGraphContext;
 
-        TNonPageArray<uint32> Order;
+        std::vector<uint32> Order;
         const EPGraphCompileStatus Status = BuildExecutionOrder(Graph, Order);
         return Status == EPGraphCompileStatus::Success
             ? EPGraphCompileStatus::NotImplemented

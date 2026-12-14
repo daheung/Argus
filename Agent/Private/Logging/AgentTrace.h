@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Windows.h>
-#include <TraceLoggingProvider.h>
+#include "Agent/Public/Misc/Defines.h"
 
 TRACELOGGING_DECLARE_PROVIDER(GArgusAgentTrace);

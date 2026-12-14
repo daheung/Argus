@@ -1,19 +1,41 @@
 #pragma once
-#include "Core/Public/Memory/Memory.h"
-#include "Core/Public/Templates/TypeTraits.h"
-#include "Core/Public/Templates/IsTriviallyRelocatable.h"
-#include "Kernel/Public/Containers/KrnlArray.h"
-#include "Kernel/Public/Containers/KrnlSmartPointer.h"
+
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Public/PGraph/GraphNodeFunction.h"
 
 namespace Argus::Graph
 {
     struct FPGraphNodePin
     {
-        uint64 PinId = 0;
-        EPGNodePinDirection Direction = EPGNodePinDirection::DirectionInput;
+    private:
+        FPGraphNodeBase* Owner;
+
+    public:
+        GUID PinGuid;
+        EPGNodePinDirection Direction = EPGNodePinDirection::DirectionUnset;
         EPGNodePinType PinType = EPGNodePinType::Bool;
         bool bEnableDefaultValue = false;
+
+    protected:
+        FPGraphNodePin(FPGraphNodeBase* InOwner, const GUID& InPinGuid)
+            : Owner(InOwner)
+            , PinGuid(InPinGuid)
+            , Direction(EPGNodePinDirection::DirectionUnset)
+            , PinType(EPGNodePinType::Unknown)
+            , bEnableDefaultValue(false)
+        {
+        }
+    };
+
+    template <typename T>
+    struct FPGraphNodeValuePin :
+        public FPGraphNodePin
+    {
+    public:
+        FORCEINLINE FPGraphNodeValuePin(FPGraphNodeBase* InOwner, const GUID& InPinGuid)
+            : FPGraphNodePin(InOwner, InPinGuid)
+        {
+        }
     };
 
     NODISCARD FORCEINLINE constexpr uint64 CreateGraphPinId(uint32 NodeId, uint32 PinIndex) noexcept
@@ -24,20 +46,16 @@ namespace Argus::Graph
     template <typename NodeType>
     struct TGraphNodeBuilder;
 
-    template <EPoolType InPoolType>
     class FPGraphNodeBase
     {
         template <typename NodeType> 
         friend struct TGraphNodeBuilder;
 
     public:
-        static constexpr EPoolType PoolType = InPoolType;
-
         FPGraphNodeBase(const FPGraphNodeBase&) = delete;
         FPGraphNodeBase& operator=(const FPGraphNodeBase&) = delete;
 
-        // The graph owns nodes through a pointer-sized, stateless deleter.
-        virtual void DestroySelf() noexcept = 0;
+        virtual ~FPGraphNodeBase() noexcept = default;
 
         NODISCARD FORCEINLINE uint32 GetNodeId() const noexcept 
         { 
@@ -51,12 +69,12 @@ namespace Argus::Graph
 
         NODISCARD FORCEINLINE uint32 GetInputPinCount() const noexcept 
         { 
-            return static_cast<uint32>(InputPins.Num()); 
+            return static_cast<uint32>(InputPins.size());
         }
 
         NODISCARD FORCEINLINE uint32 GetOutputPinCount() const noexcept 
         { 
-            return static_cast<uint32>(OutputPins.Num()); 
+            return static_cast<uint32>(OutputPins.size());
         }
 
         NODISCARD FORCEINLINE bool GetInputPin(uint32 Index, FPGraphNodePin& OutPin) const noexcept
@@ -82,8 +100,6 @@ namespace Argus::Graph
         }
 
     protected:
-        ~FPGraphNodeBase() noexcept = default;
-
         FORCEINLINE explicit FPGraphNodeBase(uint32 InNodeId, EPGNodeType InNodeType) noexcept
             : NodeId(InNodeId)
             , NodeType(InNodeType) 
@@ -92,33 +108,63 @@ namespace Argus::Graph
     private:
         uint32 NodeId;
         EPGNodeType NodeType;
-        TArray<PoolType, FPGraphNodePin> InputPins;
-        TArray<PoolType, FPGraphNodePin> OutputPins;
+        std::vector<FPGraphNodePin> InputPins;
+        std::vector<FPGraphNodePin> OutputPins;
     };
 
     template <typename T>
-    struct TDefaultLiteralConstructor
+    class TLiteralNode final : public FPGraphNodeBase
     {
-        template <typename... ArgsType>
-        FORCEINLINE T operator()(ArgsType&&... Args) const noexcept
-        {
-            return T{ Forward<ArgsType>(Args)... };
-        }
+    public:
+        using FTraits = TFunctionTraits<T(*)()>;
+
+        TLiteralNode(uint32 InNodeId, T InValue)
+            : FPGraphNodeBase(InNodeId, EPGNodeType::Literal)
+            , Value(std::move(InValue))
+        {}
+
+        const T& GetValue() const noexcept { return Value; }
+
+    private:
+        T Value;
     };
 
-    template <typename T, EPoolType InPoolType = EPoolType::NonPaged, typename ConstructorType = TDefaultLiteralConstructor<T>>
-    class TLiteralNode final : 
-        public FPGraphNodeBase<InPoolType>
+    class FPGraphParameterNodeBase : public FPGraphNodeBase
     {
-        using FValueType = T;
-        using FBase = FPGraphNodeBase<InPoolType>;
-
     public:
-        template <typename... ArgsType>
-        FORCEINLINE explicit TLiteralNode(uint32 InNodeId) noexcept
-            : FBase(InNodeId, EPGNodeType::Literal)
-        {
-        }
+        uint32 GetParameterIndex() const noexcept { return ParameterIndex; }
+
+    protected:
+        FPGraphParameterNodeBase(uint32 InNodeId, uint32 InIndex) noexcept
+            : FPGraphNodeBase(InNodeId, EPGNodeType::Parameter)
+            , ParameterIndex(InIndex)
+        {}
+
+    private:
+        uint32 ParameterIndex;
+    };
+
+    template <typename T>
+    class TParameterNode final : public FPGraphParameterNodeBase
+    {
+    public:
+        using FTraits = TFunctionTraits<T(*)()>;
+
+        TParameterNode(uint32 InNodeId, uint32 InIndex) noexcept
+            : FPGraphParameterNodeBase(InNodeId, InIndex)
+        {}
+    };
+
+    template <auto NodeFunction>
+    class TFunctionNode final : public FPGraphNodeBase
+    {
+    public:
+        using FTraits = TFunctionTraits<decltype(NodeFunction)>;
+        static constexpr auto Function = NodeFunction;
+
+        explicit TFunctionNode(uint32 InNodeId) noexcept
+            : FPGraphNodeBase(InNodeId, EPGNodeType::Function)
+        {}
     };
 
     template <EPGNodeOperatorType Op> struct TOperatorNodeTraits;
@@ -126,11 +172,11 @@ namespace Argus::Graph
     template <> struct TOperatorNodeTraits<EPGNodeOperatorType::Or > : TFunctionTraits<decltype(&Or) > { static constexpr auto Function = &Or; };
     template <> struct TOperatorNodeTraits<EPGNodeOperatorType::Not> : TFunctionTraits<decltype(&Not)> { static constexpr auto Function = &Not; };
 
-    template <EPGNodeOperatorType Op, EPoolType InPoolType = EPoolType::NonPaged>
+    template <EPGNodeOperatorType Op>
     class TOperatorNode final : 
-        public FPGraphNodeBase<InPoolType>
+        public FPGraphNodeBase
     {
-        using FBase = FPGraphNodeBase<InPoolType>;
+        using FBase = FPGraphNodeBase;
 
     public:
         using FTraits = TOperatorNodeTraits<Op>;
@@ -139,13 +185,6 @@ namespace Argus::Graph
         FORCEINLINE explicit TOperatorNode(uint32 InNodeId) noexcept
             : FBase(InNodeId, EPGNodeType::Operator) 
         {}
-
-        void DestroySelf() noexcept override
-        {
-            TOperatorNode* Self = this;
-            DestructItem(Self);
-            FKrnlMemory::Free(Self);
-        }
     };
 
     template <typename NodeType>
@@ -156,69 +195,37 @@ namespace Argus::Graph
         static_assert(!TIsSame<FReturnType, void>::Value, "A graph node function must return a value");
 
         template <size_t Index>
-        static bool AddInputPin(NodeType& Node) noexcept
+        static void AddInputPin(NodeType& Node)
         {
             using FArgument = typename TRemoveCVReference<typename FTraits::template ArgumentType<Index>>::Type;
             const FPGraphNodePin Pin{ CreateGraphPinId(Node.GetNodeId(), static_cast<uint32>(Index)),
                 EPGNodePinDirection::DirectionInput, TPGNodePinTypeTraits<FArgument>::NodeType, false };
-            return Node.InputPins.Push(Pin) != INDEX_NONE;
+            Node.InputPins.push_back(Pin);
         }
 
         template <size_t... Indices>
-        static bool AddInputPins(NodeType& Node, TIndexSequence<Indices...>) noexcept
+        static void AddInputPins(NodeType& Node, TIndexSequence<Indices...>)
         {
-            return (TGraphNodeBuilder<NodeType>::AddInputPin<Indices>(Node) && ...);
+            (AddInputPin<Indices>(Node), ...);
         }
 
-        static bool Build(NodeType& Node) noexcept
+        static bool Build(NodeType& Node)
         {
-            if (Node.GetInputPinCount() != 0 || Node.GetOutputPinCount() != 0 ||
-                !AddInputPins(Node, TMakeIndexSequence<FTraits::ArgumentCount>{}))
+            if (Node.GetInputPinCount() != 0 || Node.GetOutputPinCount() != 0)
             {
                 return false;
             }
+
+            Node.InputPins.reserve(FTraits::ArgumentCount);
+            AddInputPins(Node, TMakeIndexSequence<FTraits::ArgumentCount>{});
 
             using FOutput = typename TRemoveCVReference<FReturnType>::Type;
             const FPGraphNodePin Pin{ CreateGraphPinId(Node.GetNodeId(), static_cast<uint32>(FTraits::ArgumentCount)),
                 EPGNodePinDirection::DirectionOutput, TPGNodePinTypeTraits<FOutput>::NodeType, false };
-            return Node.OutputPins.Push(Pin) != INDEX_NONE;
+            Node.OutputPins.push_back(Pin);
+            return true;
         }
     };
 
-    template <typename T, EPoolType InPoolType, typename ConstructorType>
-    struct TGraphNodeBuilder<TLiteralNode<T, InPoolType, ConstructorType>>
-    {
-        using FNode = TLiteralNode<T, InPoolType, ConstructorType>;
-
-        static bool Build(FNode& Node) noexcept
-        {
-            if (!Node.HasValue() || Node.GetInputPinCount() != 0 || Node.GetOutputPinCount() != 0)
-            {
-                return false;
-            }
-
-            const FPGraphNodePin Pin{ CreateGraphPinId(Node.GetNodeId(), 0),
-                EPGNodePinDirection::DirectionOutput, TPGNodePinTypeTraits<T>::NodeType, false };
-            return Node.OutputPins.Push(Pin) != INDEX_NONE;
-        }
-    };
-
-    struct FGraphNodeDeleter
-    {
-        using FBase = FPGraphNodeBase<EPoolType::NonPaged>;
-
-        FORCEINLINE void operator()(FBase* Node) const noexcept
-        {
-            if (Node != nullptr)
-            {
-                Node->DestroySelf();
-            }
-        }
-    };
-
-    using FPGraphNode = TUniquePtr<FPGraphNodeBase<EPoolType::NonPaged>,
-        EPoolType::NonPaged, ESPMode::ThreadSafe, FGraphNodeDeleter>;
-
-    static_assert(TIsEmpty<FGraphNodeDeleter>::Value);
-    static_assert(sizeof(FPGraphNode) == sizeof(void*));
+    using FPGraphNode = std::unique_ptr<FPGraphNodeBase>;
 }

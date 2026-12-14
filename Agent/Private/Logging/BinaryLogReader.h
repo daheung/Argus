@@ -1,8 +1,7 @@
 #pragma once
 
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Public/Logging/LogFormat.h"
-#include <cstdio>
-#include <vector>
 
 namespace Argus::Agent
 {

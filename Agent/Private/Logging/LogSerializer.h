@@ -1,11 +1,8 @@
 #pragma once
 
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Public/Logging/Records/FileLogRecords.h"
 #include "Agent/Public/Logging/Records/NotifyLogRecords.h"
-#include <cstring>
-#include <initializer_list>
-#include <type_traits>
-#include <vector>
 
 namespace Argus::Agent
 {

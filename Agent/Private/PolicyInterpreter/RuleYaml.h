@@ -1,8 +1,6 @@
 #pragma once
 
-#include <map>
-#include <string>
-#include <vector>
+#include "Agent/Public/Misc/Defines.h"
 
 namespace Argus::Rules::Yaml
 {

@@ -1,9 +1,6 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Logging/AgentLog.h"
-#include <Windows.h>
 #include "Agent/Private/Logging/BinaryLogWriter.h"
-#include <ShlObj.h>
-#include <share.h>
-#include <cstring>
 
 namespace Argus::Agent
 {

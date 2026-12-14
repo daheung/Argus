@@ -1,10 +1,9 @@
+#include "Agent/Public/Misc/Defines.h"
 #include "Agent/Private/Protection/ProcessRegistration.h"
 #include "Agent/Private/Logging/AgentLog.h"
-#include <TlHelp32.h>
 #include "Core/Public/DeviceControl/DeviceControlDefines.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterProcessRuleProtocol.h"
 #include "Core/Public/DeviceControl/Protocols/RegisterImageRuleProtocol.h"
-#include <cstring>
 
 namespace Argus::Agent
 {
