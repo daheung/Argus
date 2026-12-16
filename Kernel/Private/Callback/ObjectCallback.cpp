@@ -1,6 +1,6 @@
 #include "ObjectCallback.h"
 #include "Kernel/Private/DriverContext.h"
-#include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Logging/KernelLog.h"
 #include "Kernel/Internal/Native/NtPlatform.h"
 
 namespace
@@ -80,8 +80,8 @@ void FObjectCallback::OnPostOperationCallback(void* RegistrationContext, POB_POS
 	if ((GrantedAccess & Argus::WIntl::ProcessTerminate) != 0)
 	{
 		PEPROCESS TargetProcess = static_cast<PEPROCESS>(Information->Object);
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "handle.rights_not_removed",
-			"operation=%s target_image=\"%.15s\" target_pid=%lu granted=0x%X\n",
+		ARGUS_LOG(LogObject, Warning,
+			"Handle rights not removed Operation=%s TargetImage=\"%.15s\" TargetPID=%lu Granted=0x%08X",
 			OperationName,
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)),
 			HandleToULong(PsGetProcessId(TargetProcess)),

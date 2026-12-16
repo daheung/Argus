@@ -1,6 +1,6 @@
 #include "Kernel/Private/Security/SecurityManager.h"
 #include "Kernel/Private/DriverContext.h"
-#include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Logging/KernelLog.h"
 #include "Kernel/Public/Containers/KrnlMemory.h"
 
 namespace
@@ -149,8 +149,8 @@ bool FSecurityManager::RegisterProcessRule(PEPROCESS Actor, PEPROCESS Target, Ar
 		{
 			const ULONG ActorPid  = Actor  ? HandleToULong(PsGetProcessId(Actor))  : 0;
 			const ULONG TargetPid = Target ? HandleToULong(PsGetProcessId(Target)) : 0;
-			Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "process_rule.reduction_failed",
-				"actor_pid=%lu target_pid=%lu flags=0x%08lX rights_to_remove=0x%08lX status=0x%08lX\n",
+			ARGUS_LOG(LogSecurity, Warning,
+				"Process rule access reduction failed ActorPID=%lu TargetPID=%lu Flags=0x%08lX RightsToRemove=0x%08lX Status=0x%08lX",
 				ActorPid, TargetPid, static_cast<ULONG>(Flags), RemoveMask, static_cast<ULONG>(RemoveSuccess));
 		}
 	}
@@ -228,8 +228,8 @@ ESecurityExecutionStatus FSecurityManager::Execute(const FSecurityProcessCreateV
 	const uint32 Index = FindFirstMatchingDetectionRule<Argus::Policy::EEventType::ProcessCreate>(View.bExactImagePathAvailable ? View.ImagePath : nullptr, View.CommandLine);
 	if (Index != static_cast<uint32>(INDEX_NONE))
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "info", "detection_rule_match",
-			"pid=%u rule_index=%u\n", View.Child.ProcessId, Index);
+		ARGUS_LOG(LogSecurity, Log,
+			"Detection rule matched PID=%u RuleIndex=%u", View.Child.ProcessId, Index);
 
 		OutPolicy.PolicyRole   = Argus::Policy::EPolicyRole::None;
 		OutPolicy.PolicyStatus = Argus::Policy::EPolicyStatus::AccessBlocked;
@@ -248,8 +248,8 @@ ESecurityExecutionStatus FSecurityManager::Execute(const FSecurityProcessCreateV
 	});
 	if (bBlockCreation)
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "AUDIT", "process.create_detect",
-			"role=isolation creator_image=\"%.15s\" creator_pid=%lu child_pid=%lu\n",
+		ARGUS_LOG(LogProcess, Log,
+			"AUDIT Process creation detected Role=Isolation CreatorImage=\"%.15s\" CreatorPID=%lu ChildPID=%lu",
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(View.Actor.Object)),
 			View.Actor.ProcessId,
 			View.Child.ProcessId
@@ -353,8 +353,8 @@ ESecurityExecutionStatus FSecurityManager::Execute(const FSecurityHandleView& Vi
 	const bool bIsAgentTarget = AgentState.IsAgentProcess(TargetProcess);
 	if (bIsAgentTarget)
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "AUDIT", "handle.detect",
-			"operation=%s owner_image=\"%.15s\" owner_pid=%lu target_image=\"%.15s\" target_pid=%lu agent_target=1\n",
+		ARGUS_LOG(LogObject, Log,
+			"AUDIT Handle access detected Operation=%s OwnerImage=\"%.15s\" OwnerPID=%lu TargetImage=\"%.15s\" TargetPID=%lu AgentTarget=True",
 			OperationName, reinterpret_cast<const char*>(PsGetProcessImageFileName(HandleOwnerProcess)), HandleToULong(PsGetProcessId(HandleOwnerProcess)),
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)), HandleToULong(PsGetProcessId(TargetProcess)));
 
@@ -415,8 +415,8 @@ ESecurityExecutionStatus FSecurityManager::Execute(const FSecurityHandleView& Vi
 	{
 		if (HandleOwnerProcess != TargetProcess && (Before & (TargetMask | ActorMask)))
 		{
-			Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "handle.reduction_skipped",
-				"owner_image=\"%.15s\" owner_pid=%lu target_image=\"%.15s\" target_pid=%lu\n",
+			ARGUS_LOG(LogObject, Log,
+				"Handle access reduction skipped OwnerImage=\"%.15s\" OwnerPID=%lu TargetImage=\"%.15s\" TargetPID=%lu",
 				reinterpret_cast<const char*>(PsGetProcessImageFileName(HandleOwnerProcess)), HandleToULong(PsGetProcessId(HandleOwnerProcess)),
 				reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)), HandleToULong(PsGetProcessId(TargetProcess)));
 		}
@@ -434,15 +434,15 @@ ESecurityExecutionStatus FSecurityManager::Execute(const FSecurityHandleView& Vi
 		}
 
 		*DesiredAccess = Previous & ~Mask;
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "handle.rights_reduced",
-			"role=%s operation=%s owner_image=\"%.15s\" owner_pid=%lu target_image=\"%.15s\" target_pid=%lu removed=0x%X access_before=0x%X access_after=0x%X\n",
+		ARGUS_LOG(LogObject, Warning,
+			"Handle rights reduced Role=%s Operation=%s OwnerImage=\"%.15s\" OwnerPID=%lu TargetImage=\"%.15s\" TargetPID=%lu Removed=0x%08X AccessBefore=0x%08X AccessAfter=0x%08X",
 			Role, OperationName, reinterpret_cast<const char*>(PsGetProcessImageFileName(HandleOwnerProcess)), HandleToULong(PsGetProcessId(HandleOwnerProcess)),
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(TargetProcess)), HandleToULong(PsGetProcessId(TargetProcess)),
 			Removed, Previous, *DesiredAccess);
 	};
 
-	Reduce(TargetMask, "protected");
-	Reduce(ActorMask, "isolation");
+	Reduce(TargetMask, "Protected");
+	Reduce(ActorMask, "Isolation");
 
 	return Before != *DesiredAccess ? ESecurityExecutionStatus::AccessReduced : ESecurityExecutionStatus::Completed;
 }
@@ -491,8 +491,8 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 			if (ObjectHeader == nullptr)
 			{
 				UpdateStatus = STATUS_NOT_SUPPORTED;
-				Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "handle.reduction_unavailable",
-					"reason=object_header_unavailable rights_to_remove=0x%lX\n", LocalRightsToRemove);
+				ARGUS_LOG(LogObject, Warning,
+					"Handle access reduction unavailable Reason=ObjectHeaderUnavailable RightsToRemove=0x%08lX", LocalRightsToRemove);
 				return true;
 			}
 
@@ -553,8 +553,8 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 
 	if (OwnerProcessInitStatus != EContainerStatus::Success)
 	{
-		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "handle.reduction_failed",
-			"reason=owner_list_init_failed owner_pid=%lu target_pid=%lu collected_owners=%ld status=0x%08lX\n",
+		ARGUS_LOG(LogObject, Error,
+			"Handle access reduction failed Reason=OwnerListInitFailed OwnerPID=%lu TargetPID=%lu CollectedOwners=%ld Status=0x%08lX",
 			HandleOwner ? HandleToULong(PsGetProcessId(HandleOwner)) : 0UL,
 			InOptTargetProcess ? HandleToULong(PsGetProcessId(InOptTargetProcess)) : 0UL,
 			static_cast<LONG>(OwnerProcesses.Num()), static_cast<ULONG>(UpdateStatus));
@@ -579,8 +579,8 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 		if (!NT_SUCCESS(EnumStatus))
 		{
 			OwnerStatus = EnumStatus;
-			Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "handle.reduction_failed",
-				"reason=enumeration_failed owner_pid=%lu status=0x%08lX rights_to_remove=0x%lX\n",
+			ARGUS_LOG(LogObject, Error,
+				"Handle access reduction failed Reason=EnumerationFailed OwnerPID=%lu Status=0x%08lX RightsToRemove=0x%08lX",
 				HandleToULong(PsGetProcessId(*Iter)), static_cast<ULONG>(EnumStatus), RightsToRemove);
 		}
 		if (NT_SUCCESS(UpdateStatus) && !NT_SUCCESS(OwnerStatus))
@@ -591,8 +591,8 @@ NODISCARD NTSTATUS FSecurityManager::WIntlReduceTargetProcessMasksImpl(PEPROCESS
 
 	if (NT_SUCCESS(UpdateStatus))
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "handle.enumeration_succeeded",
-			"status=0x%08lX rights_to_remove=0x%lX\n", static_cast<ULONG>(UpdateStatus), RightsToRemove);
+		ARGUS_LOG(LogObject, Log,
+			"Handle enumeration succeeded Status=0x%08lX RightsToRemove=0x%08lX", static_cast<ULONG>(UpdateStatus), RightsToRemove);
 	}
 
 	for (int32 Index = 0; Index < OwnerProcesses.Num(); ++Index)
@@ -607,10 +607,10 @@ NODISCARD ESecurityExecutionStatus FSecurityManager::ApplyImageProtections(PEPRO
 {
 	if (!Process || !ImageBase || !State)
 	{
-		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "image.invalid_parameter",
-			"pid=%lu has_process=%u image_base=%p has_state=%u status=0x%08lX\n",
-			Process ? HandleToULong(PsGetProcessId(Process)) : 0UL, Process ? 1U : 0U,
-			ImageBase, State ? 1U : 0U, static_cast<ULONG>(STATUS_INVALID_PARAMETER));
+		ARGUS_LOG(LogImage, Error,
+			"Invalid parameter PID=%lu HasProcess=%s ImageBase=%p HasState=%s Status=0x%08lX",
+			Process ? HandleToULong(PsGetProcessId(Process)) : 0UL, Process ? "True" : "False",
+			ImageBase, State ? "True" : "False", static_cast<ULONG>(STATUS_INVALID_PARAMETER));
 		return ESecurityExecutionStatus::FailedInvalidParameter;
 	}
 
@@ -647,8 +647,8 @@ NODISCARD ESecurityExecutionStatus FSecurityManager::ApplyImageProtections(PEPRO
 	auto* NormalContext = static_cast<FImageProtectionToDeferApcContext*>(FKrnlMemory::Malloc(POOL_FLAG_NON_PAGED, sizeof(FImageProtectionToDeferApcContext), 'cpAK'));
 	if (NormalContext == nullptr)
 	{
-		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "image.apc_schedule_failed",
-			"apc=first stage=allocation pid=%lu image_base=%p status=0x%08lX\n",
+		ARGUS_LOG(LogImage, Error,
+			"APC scheduling failed APC=First Stage=Allocation PID=%lu ImageBase=%p Status=0x%08lX",
 			HandleToULong(PsGetProcessId(Process)), ImageBase, static_cast<ULONG>(STATUS_INSUFFICIENT_RESOURCES));
 		TNonPageArrayLock::FGuard Guard(State->StateLock);
 		++State->FirstApc.SchedulingFailures;
@@ -672,8 +672,8 @@ NODISCARD ESecurityExecutionStatus FSecurityManager::ApplyImageProtections(PEPRO
 		const NTSTATUS Status = Manager->DeferApplyImageProtections(Context->Process, Context->ImageBase, Context->State);
 		if (!NT_SUCCESS(Status))
 		{
-			Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "image.defer_failed",
-				"apc=second pid=%lu image_base=%p status=0x%08lX\n",
+			ARGUS_LOG(LogImage, Error,
+				"Deferred processing failed APC=Second PID=%lu ImageBase=%p Status=0x%08lX",
 				HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase, static_cast<ULONG>(Status));
 		}
 		Context->Release();
@@ -695,8 +695,8 @@ NODISCARD ESecurityExecutionStatus FSecurityManager::ApplyImageProtections(PEPRO
 			++Context->State->FirstApc.ApcRundowns;
 		}
 
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "image.apc_rundown",
-			"apc=first pid=%lu image_base=%p\n", HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase);
+		ARGUS_LOG(LogImage, Warning,
+			"APC rundown APC=First PID=%lu ImageBase=%p", HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase);
 		Context->Release();
 	};
 
@@ -712,8 +712,8 @@ NODISCARD ESecurityExecutionStatus FSecurityManager::ApplyImageProtections(PEPRO
 			State->FirstApc.LastFailureStatus = STATUS_INTERNAL_ERROR;
 		}
 
-		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "image.apc_schedule_failed",
-			"apc=first stage=insertion pid=%lu image_base=%p status=0x%08lX\n",
+		ARGUS_LOG(LogImage, Error,
+			"APC scheduling failed APC=First Stage=Insertion PID=%lu ImageBase=%p Status=0x%08lX",
 			HandleToULong(PsGetProcessId(Process)), ImageBase, static_cast<ULONG>(STATUS_INTERNAL_ERROR));
 		NormalContext->Release();
 		return ESecurityExecutionStatus::FailedUnknown;
@@ -821,8 +821,8 @@ NODISCARD NTSTATUS FSecurityManager::DeferApplyImageProtections(PEPROCESS Proces
 		}
 		else
 		{
-			Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "image.policy_cancelled",
-				"apc=second pid=%lu image_base=%p\n", HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase);
+			ARGUS_LOG(LogImage, Log,
+				"Policy cancelled APC=Second PID=%lu ImageBase=%p", HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase);
 		}
 
 		Context->Release();
@@ -837,8 +837,8 @@ NODISCARD NTSTATUS FSecurityManager::DeferApplyImageProtections(PEPROCESS Proces
 			++Context->State->SecondApc.ApcRundowns;
 		}
 
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "image.apc_rundown",
-			"apc=second pid=%lu image_base=%p\n", HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase);
+		ARGUS_LOG(LogImage, Warning,
+			"APC rundown APC=Second PID=%lu ImageBase=%p", HandleToULong(PsGetProcessId(Context->Process)), Context->ImageBase);
 		Context->Release();
 	};
 
@@ -880,14 +880,14 @@ NODISCARD NTSTATUS FSecurityManager::ApplyImageProtectionsImpl(PEPROCESS Process
 
 	if (NT_SUCCESS(Status))
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "image.unmap_succeeded",
-			"pid=%lu image_base=%p\n", HandleToULong(PsGetProcessId(Process)), ImageBase);
+		ARGUS_LOG(LogImage, Log,
+			"Image unmapped PID=%lu ImageBase=%p", HandleToULong(PsGetProcessId(Process)), ImageBase);
 		// TODO: Minifilter에서 추가 차단 정책 등록
 	}
 	else 
 	{
-		Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "image.unmap_failed",
-			"pid=%lu image_base=%p status=0x%08lX\n",
+		ARGUS_LOG(LogImage, Error,
+			"Image unmap failed PID=%lu ImageBase=%p Status=0x%08lX",
 			HandleToULong(PsGetProcessId(Process)), ImageBase, static_cast<ULONG>(Status));
 		return Status;
 	}

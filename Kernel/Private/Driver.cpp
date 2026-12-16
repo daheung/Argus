@@ -6,7 +6,7 @@
 #endif
 #include "Kernel/Private/DriverContext.h"
 #include "Kernel/Private/DeviceControl/DeviceControl.h"
-#include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Logging/KernelLog.h"
 #include "Kernel/Internal/Native/NtPlatform.h"
 
 FDriverContext* GDriverContext = nullptr;
@@ -110,8 +110,8 @@ namespace
 					name = &static_cast<POBJECT_NAME_INFORMATION>(nameBuffer)->Name;
 			}
 		}
-		DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-			"[Argus] pid=%lu handle=0x%Ix typeIndex=%lu access=0x%08lX status=0x%08X type=%wZ name=%wZ\n",
+		ARGUS_LOG(LogObject, Verbose,
+			"  PID=%lu Handle=0x%04Ix TypeIndex=%lu Access=0x%08lX Status=0x%08X Type=%wZ Name=%wZ",
 			Pid, reinterpret_cast<ULONG_PTR>(Entry.Value), Entry.TypeIndex, Entry.GrantedAccess,
 			static_cast<ULONG>(status), type, name->Length ? name : &unnamed);
 		if (fileName) FltReleaseFileNameInformation(fileName);
@@ -133,11 +133,11 @@ namespace Driver
 		const NTSTATUS imageStatus = SeLocateProcessImageName(process, &image);
 		if (NT_SUCCESS(imageStatus))
 		{
-			DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[Argus] pid=%lu image=%wZ\n", Pid, image);
+			ARGUS_LOG(LogProcess, Log, "  PID=%lu ImagePath=\"%wZ\"", Pid, image);
 			ExFreePool(image);
 		}
 		else
-			DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_WARNING_LEVEL, "[Argus] pid=%lu imageStatus=0x%08X\n",
+			ARGUS_LOG(LogProcess, Warning, "Process image query failed PID=%lu Status=0x%08X",
 				Pid, static_cast<ULONG>(imageStatus));
 
 		HANDLE handle = nullptr;
@@ -160,9 +160,12 @@ namespace Driver
 				status = STATUS_DATA_ERROR;
 			else
 			{
-				DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[Argus] pid=%lu handles=%Iu\n", Pid, snapshot->Count);
-				for (SIZE_T i = 0; i < snapshot->Count; ++i)
-					PrintSnapshotEntry(handle, Pid, snapshot->Entries[i]);
+				ARGUS_LOG(LogObject, Log, "Handle enumeration PID=%lu Count=%Iu", Pid, snapshot->Count);
+				if (LogObject.IsEnabled(Argus::KernelLogging::ELogVerbosity::Verbose))
+				{
+					for (SIZE_T i = 0; i < snapshot->Count; ++i)
+						PrintSnapshotEntry(handle, Pid, snapshot->Entries[i]);
+				}
 			}
 			ExFreePoolWithTag(buffer, SnapshotTag);
 		}
@@ -394,8 +397,8 @@ NTSTATUS FDriverContext::InitializeCallbacks(PDRIVER_OBJECT InDriverObject, PUNI
 	}
 	if (!NT_SUCCESS(LoggingStatus))
 	{
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "queue.sampler_start_failed",
-			"status=0x%08X\n", static_cast<ULONG>(LoggingStatus));
+		ARGUS_LOG(LogQueue, Warning,
+			"Sampler start failed Status=0x%08X", static_cast<ULONG>(LoggingStatus));
 	}
 #endif
 
@@ -533,8 +536,8 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 {
 	CORE_UNREFERENCED_PARAMETER(RegistryPath);
 
-	Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "driver.start",
-		"version=%d.%d.%d\n", MAJOR_VERSION, MINOR_VERSION, PATCH_VERSION);
+	ARGUS_LOG(LogDriver, Log,
+		"Starting ArgusKernel Version=%d.%d.%d", MAJOR_VERSION, MINOR_VERSION, PATCH_VERSION);
 
 	GDriverContext = static_cast<FDriverContext*>(ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(FDriverContext), 'erCk'));
 	if (GDriverContext == nullptr)
@@ -546,16 +549,16 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 	NTSTATUS SecureBootInfo = ZwQuerySystemInformation(SystemSecureBootInformation, &GDriverContext->SystemSecureBootInformation, sizeof(SYSTEM_SECUREBOOT_INFORMATION), NULL);
 	if (!NT_SUCCESS(SecureBootInfo))
 	{
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "driver.secure_boot_query_failed",
-			"status=0x%08X\n", static_cast<ULONG>(SecureBootInfo));
+		ARGUS_LOG(LogDriver, Warning,
+			"Secure Boot query failed Status=0x%08X", static_cast<ULONG>(SecureBootInfo));
 	}
 
 	GDriverContext->SystemCodeIntegrityInfo.Length = sizeof(SYSTEM_CODEINTEGRITY_INFORMATION);
 	NTSTATUS CodeIntegrityInfo = ZwQuerySystemInformation(SystemCodeIntegrityInformation, &GDriverContext->SystemCodeIntegrityInfo, sizeof(SYSTEM_CODEINTEGRITY_INFORMATION), NULL);
 	if (!NT_SUCCESS(CodeIntegrityInfo))
 	{
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "driver.code_integrity_query_failed",
-			"status=0x%08X\n", static_cast<ULONG>(CodeIntegrityInfo));
+		ARGUS_LOG(LogDriver, Warning,
+			"Code integrity query failed Status=0x%08X", static_cast<ULONG>(CodeIntegrityInfo));
 	}
 
 	if (!GDriverContext->GetSecurityManager().InitializeStorage())
@@ -615,8 +618,8 @@ static NTSTATUS InitializeDriver(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Re
 	Status = GDriverContext->GetMinifilter().InitStart(DriverObject);
 	if (!NT_SUCCESS(Status))
 	{
-		Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "minifilter.start_failed",
-			"status=0x%08X mode=none\n", static_cast<ULONG>(Status));
+		ARGUS_LOG(LogMinifilter, Warning,
+			"Filter start failed Status=0x%08X Mode=None", static_cast<ULONG>(Status));
 	}
 
 	GDriverContext->GetMinifilter().SetFilterMode(EFilterMode::Passive);

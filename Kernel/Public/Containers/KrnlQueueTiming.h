@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Kernel/Public/Logging/KernelLog.h"
 #include "Kernel/Public/Containers/KrnlExecutionTimer.h"
 
 struct FKrnlLockTiming
@@ -181,10 +182,17 @@ private:
 
 	FORCEINLINE void Print(uint32 Index, const FKrnlLockTiming& Snapshot, bool Summary, bool Warning) const noexcept
 	{
-		DbgPrintEx(DPFLTR_IHVDRIVER_ID, Warning ? DPFLTR_WARNING_LEVEL : DPFLTR_INFO_LEVEL,
-			"[Argus] %s lock%s %s max=%I64u us ticks=%I64u num_before_max=%lu "
-			"avg=%I64u.%03I64u us median=%s%lu us samples=%I64u\n",
-			Label, Summary ? " summary" : "", Names[Index],
+		const auto Level = Warning ? Argus::KernelLogging::ELogVerbosity::Warning : Argus::KernelLogging::ELogVerbosity::Log;
+		if (!LogPerformance.IsEnabled(Level))
+		{
+			return;
+		}
+		// Capitalize the display label without changing the ETW queue name.
+		const char* Name = Label && *Label ? Label : "Unknown";
+		const char Initial = Name[0] >= 'a' && Name[0] <= 'z' ? static_cast<char>(Name[0] - 'a' + 'A') : Name[0];
+		Argus::KernelLogging::Write(LogPerformance.Name, Level,
+			"%c%s.%s%s Max=%I64uus Ticks=%I64u NumBeforeMax=%lu Avg=%I64u.%03I64uus Median=%s%luus Samples=%I64u\n",
+			Initial, Name + 1, Names[Index], Summary ? " Summary" : "",
 			static_cast<uint64>(Snapshot.MaxMicroseconds),
 			static_cast<uint64>(Snapshot.MaxTicks),
 			static_cast<uint32>(Snapshot.NumBeforeMax),

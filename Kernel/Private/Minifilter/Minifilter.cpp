@@ -163,9 +163,7 @@ namespace
 			return STATUS_FLT_DO_NOT_ATTACH;
 		}
 
-		return GDriverContext->GetMinifilter().GetVolumeContext().RegisterVolume(
-			FltObjects->Instance, FltObjects->Volume,
-			VolumeDeviceType, VolumeFilesystemType);
+		return GDriverContext->GetMinifilter().GetVolumeContext().RegisterVolume(FltObjects->Volume, VolumeDeviceType, VolumeFilesystemType);
 	}
 
 	NTSTATUS InstanceQueryTeardown(PCFLT_RELATED_OBJECTS FltObjects, FLT_INSTANCE_QUERY_TEARDOWN_FLAGS Flags)
@@ -257,6 +255,7 @@ NTSTATUS FMinifilter::InitStart(PDRIVER_OBJECT DriverObject) noexcept
 		return Status;
 	}
 	
+	VolumeContext.StartDriveRootQueries(Filter, DriverObject);
 	return Status;
 }
 
@@ -275,6 +274,7 @@ void FMinifilter::UnregisterFilter() noexcept
 	}
 
 	CORE_CHECK(Filter != nullptr);
+	VolumeContext.StopDriveRootQueries();
 	FltUnregisterFilter(Filter);
 	Filter = nullptr;
 

@@ -13,7 +13,7 @@
 #include "Core/Public/DeviceControl/Protocols/FltGetIrpOperationProtocol.h"
 #include "Core/Public/Memory/MemoryUtils.h"
 #include "Kernel/Private/DriverContext.h"
-#include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Logging/KernelLog.h"
 
 /*
  * Evolution of the notification IOCTL protocols
@@ -734,8 +734,9 @@ NTSTATUS DeviceControlRegisterAgent(FDriverContext* Context, PDEVICE_OBJECT Devi
 	const NTSTATUS Status = Context->GetAgentState().RegisterAgentProcess(AgentProcess);
 	if (NT_SUCCESS(Status))
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "process.register",
-			"role=agent image=\"%.15s\" pid=%lu version=%u.%u.%u\n",
+		ARGUS_LOG(LogProcess, Log, "Process registered Role=Agent");
+		ARGUS_LOG(LogProcess, Log,
+			"  Image=\"%.15s\" PID=%lu Version=%u.%u.%u",
 			reinterpret_cast<const char*>(PsGetProcessImageFileName(Process)),
 			HandleToULong(PsGetProcessId(Process)),
 			AgentProcess.MajorVersion,
@@ -746,8 +747,8 @@ NTSTATUS DeviceControlRegisterAgent(FDriverContext* Context, PDEVICE_OBJECT Devi
 		const NTSTATUS snapshotStatus = KeGetCurrentIrql() == PASSIVE_LEVEL
 			? Driver::PrintDebugAgentSnapshot(Process) : STATUS_INVALID_DEVICE_STATE;
 		if (!NT_SUCCESS(snapshotStatus))
-			Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "agent.snapshot_failed",
-				"pid=%lu status=0x%08X\n", HandleToULong(PsGetProcessId(Process)), static_cast<ULONG>(snapshotStatus));
+			ARGUS_LOG(LogDeviceControl, Warning,
+				"Agent snapshot failed PID=%lu Status=0x%08X", HandleToULong(PsGetProcessId(Process)), static_cast<ULONG>(snapshotStatus));
 #endif
 	}
 	return Status;
@@ -825,8 +826,9 @@ NTSTATUS DeviceControlRegisterProcess(FDriverContext* Context, PDEVICE_OBJECT De
 				}
 				else
 				{
-					Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "process.register",
-						"role=protected image=\"%.15s\" pid=%lu\n",
+					ARGUS_LOG(LogProcess, Log, "Process registered Role=Protected");
+					ARGUS_LOG(LogProcess, Log,
+						"  Image=\"%.15s\" PID=%lu",
 						reinterpret_cast<const char*>(PsGetProcessImageFileName(Process)),
 						HandleToULong(PsGetProcessId(Process))
 					);
@@ -914,8 +916,9 @@ NTSTATUS DeviceControlRegisterIsolationProcess(FDriverContext* Context, PDEVICE_
 				}
 				else
 				{
-					Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "process.register",
-						"role=isolation image=\"%.15s\" pid=%lu flags=0x%X\n",
+					ARGUS_LOG(LogProcess, Log, "Process registered Role=Isolation");
+					ARGUS_LOG(LogProcess, Log,
+						"  Image=\"%.15s\" PID=%lu Flags=0x%08X",
 						reinterpret_cast<const char*>(PsGetProcessImageFileName(Process)),
 						HandleToULong(PsGetProcessId(Process)),
 						static_cast<uint32>(ActorFlags)
@@ -1249,7 +1252,7 @@ NTSTATUS DeviceControlGetIrpOperation(FDriverContext* Context, PDEVICE_OBJECT De
 		return STATUS_INVALID_PARAMETER;
 	}
 
-	auto* OutputBuffer = static_cast<uint8*>(MmGetSystemAddressForMdlSafe(MdlBuffer, LowPagePriority));
+	auto* OutputBuffer = static_cast<uint8*>(MmGetSystemAddressForMdlSafe(MdlBuffer, LowPagePriority | MdlMappingNoExecute));
 	if (OutputBuffer == nullptr)
 	{
 		return STATUS_INSUFFICIENT_RESOURCES;

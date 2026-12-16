@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Kernel/Public/Logging/KernelLog.h"
 #include "Kernel/Public/Misc/KernelDefines.h"
 
 #if defined(DEBUG)
@@ -88,7 +89,7 @@ public:
 						WarningDropsPerSecond = PreviousSecondDrops;
 						WarningTotal = DroppedCount;
 						WarningDelta = DroppedCount - LastReportedDropCount;
-						DropReason = bInitialized ? "queue_full" : "uninitialized";
+						DropReason = bInitialized ? "QueueFull" : "Uninitialized";
 						LastReportedDropCount = DroppedCount;
 						LastDropWarningTime = Now;
 					}
@@ -106,9 +107,9 @@ public:
 		}
 		if (WarningTotal != 0)
 		{
-			DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_WARNING_LEVEL,
-				"[Argus] WARN kernel file.drop operation=%s reason=%s delta=%llu total=%llu "
-				"attempts=%llu event/s drops=%llu event/s\n",
+			ARGUS_LOG(LogFile, Warning,
+				"File event dropped Operation=%s Reason=%s Delta=%llu Total=%llu "
+				"Attempts=%llu event/s Drops=%llu event/s",
 				DescriptorType::OperationName, DropReason, WarningDelta, WarningTotal,
 				WarningAttemptsPerSecond, WarningDropsPerSecond);
 		}

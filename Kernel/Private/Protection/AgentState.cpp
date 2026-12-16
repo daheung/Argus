@@ -1,5 +1,5 @@
 #include "Kernel/Private/Protection/AgentState.h"
-#include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Logging/KernelLog.h"
 #include "Kernel/Public/Containers/KrnlString.h"
 
 extern "C" UCHAR* PsGetProcessImageFileName(PEPROCESS Process);
@@ -210,8 +210,8 @@ void FAgentState::OnProcessExit(PEPROCESS Process) noexcept
 
 	if (bAgentExited)
 	{
-		Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "process.exit",
-			"role=agent pid=%lu exit_status=0x%08X\n",
+		ARGUS_LOG(LogProcess, Log,
+			"Process exited Role=Agent PID=%lu ExitStatus=0x%08X",
 			HandleToULong(PsGetProcessId(Process)), static_cast<ULONG>(PsGetProcessExitStatus(Process)));
 		ObDereferenceObject(Process);
 	}

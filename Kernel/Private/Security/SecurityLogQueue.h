@@ -191,7 +191,7 @@ private:
 	TSpscCircularQueue<EPoolType::NonPaged, FQueuedSecurityLog> Queue;
 	mutable FLock Lock;
 	const uint64 BootSessionId;
-	FTiming Timing{ "security log", OperationNames, true };
+	FTiming Timing{ "SecurityLog", OperationNames, true };
 	uint64 LastSequence = 0;
 	uint64 Dropped = 0;
 	bool bInitialized = false;

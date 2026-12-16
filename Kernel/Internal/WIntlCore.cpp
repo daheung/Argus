@@ -1,7 +1,7 @@
 #include "Kernel/Internal/WIntlCore.h"
 #include "Kernel/Internal/WIntlTypes.h"
 #include "Kernel/Internal/Native/NtPlatform.h"
-#include "Kernel/Private/Logging.h"
+#include "Kernel/Public/Logging/KernelLog.h"
 #include <stdint.h>
 
 namespace
@@ -22,8 +22,8 @@ void FWIntlDynamic::Init()
     if (!ExAcquireResourceSharedLite(PsLoadedModuleResource, TRUE))
     {
         KeLeaveCriticalRegion();
-        Argus::KernelLogging::Write(DPFLTR_ERROR_LEVEL, "ERROR", "wintl.module_list_lock_failed",
-            "resource=PsLoadedModuleResource\n");
+        ARGUS_LOG(LogWIntl, Error,
+            "Module list lock failed Resource=PsLoadedModuleResource");
         return;
     }
 
@@ -47,8 +47,8 @@ void FWIntlDynamic::Init()
                 NTSTATUS Status = Argus::WIntl::ImageNtHeader(Entry->DllBase, Entry->SizeOfImage, &ImageHeader);
                 if (!NT_SUCCESS(Status))
                 {
-                    Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "wintl.image_header_failed",
-                        "module=%wZ status=0x%08X\n", &GInitialDynamicModules[Index].Name, static_cast<ULONG>(Status));
+                    ARGUS_LOG(LogWIntl, Warning,
+                        "Image header query failed Module=\"%wZ\" Status=0x%08X", &GInitialDynamicModules[Index].Name, static_cast<ULONG>(Status));
                     break;
                 }
 
@@ -64,29 +64,29 @@ void FWIntlDynamic::Init()
                 if (ModuleIndex != INDEX_NONE)
                 {
                     const auto& ModuleRef = DynamicModules[ModuleIndex];
-                    Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "wintl.module_added",
-                        "module=%wZ index=%d valid=%u machine=0x%04X timestamp=0x%08lX size=%lu\n",
-                        &ModuleRef.Name, ModuleIndex, static_cast<unsigned>(ModuleRef.Valid),
-                        static_cast<unsigned>(ModuleRef.Machine), ModuleRef.TimeDateStamp, ModuleRef.SizeOfImage);
+                    ARGUS_LOG(LogWIntl, Log, "Module added Name=\"%wZ\"", &ModuleRef.Name);
+                    ARGUS_LOG(LogWIntl, Log, "  Index=%d Valid=%s Machine=0x%04X",
+                        ModuleIndex, ModuleRef.Valid ? "True" : "False", static_cast<unsigned>(ModuleRef.Machine));
+                    ARGUS_LOG(LogWIntl, Log, "  Timestamp=0x%08lX Size=%lu", ModuleRef.TimeDateStamp, ModuleRef.SizeOfImage);
                 }
                 else
                 {
-                    Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "wintl.module_push_failed",
-                        "module=%wZ count=%d\n", &GInitialDynamicModules[Index].Name, DynamicModules.Num());
+                    ARGUS_LOG(LogWIntl, Warning,
+                        "Module insertion failed Module=\"%wZ\" Count=%d", &GInitialDynamicModules[Index].Name, DynamicModules.Num());
                 }
             }
             __except (EXCEPTION_EXECUTE_HANDLER)
             {
-                Argus::KernelLogging::Write(DPFLTR_WARNING_LEVEL, "WARN", "wintl.module_inspection_exception",
-                    "module=%wZ code=0x%08X\n", &GInitialDynamicModules[Index].Name, static_cast<ULONG>(GetExceptionCode()));
+                ARGUS_LOG(LogWIntl, Warning,
+                    "Module inspection exception Module=\"%wZ\" Code=0x%08X", &GInitialDynamicModules[Index].Name, static_cast<ULONG>(GetExceptionCode()));
             }
 
             break;
         }
         if (Link == PsLoadedModuleList)
         {
-            Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "wintl.module_not_found",
-                "module=%wZ\n", &GInitialDynamicModules[Index].Name);
+            ARGUS_LOG(LogWIntl, Log,
+                "Module not found Name=\"%wZ\"", &GInitialDynamicModules[Index].Name);
         }
     }
 
@@ -118,8 +118,8 @@ void FWIntlDynamic::Init()
                 break;
             }
         }
-        Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "wintl.record_lookup",
-            "module=%wZ matched=%u\n", &Module.Name, static_cast<unsigned>(NT_SUCCESS(Result.Status)));
+        ARGUS_LOG(LogWIntl, Log,
+            "Record lookup Module=\"%wZ\" Matched=%s", &Module.Name, NT_SUCCESS(Result.Status) ? "True" : "False");
         break;
     }
     DynamicDataDescriptor = Result;
@@ -132,19 +132,24 @@ void FWIntlDynamic::Init()
             ++Supported;
         }
     }
-    Argus::KernelLogging::Write(DPFLTR_INFO_LEVEL, "INFO", "wintl.descriptor",
-        "status=0x%08lX supported=%u total=%u "
-        "KtReadOperationCount=0x%04X KtWriteOperationCount=0x%04X KtOtherOperationCount=0x%04X "
-        "KtReadTransferCount=0x%04X KtWriteTransferCount=0x%04X KtOtherTransferCount=0x%04X\n",
-        static_cast<ULONG>(Result.Status), Supported, static_cast<unsigned>(ARRAYSIZE(KernelConfig)),
+    ARGUS_LOG(LogWIntl, Log, "Dynamic descriptor %s", NT_SUCCESS(Result.Status) ? "initialized" : "unavailable");
+    ARGUS_LOG(LogWIntl, Log, "  Status=0x%08lX Supported=%u Total=%u",
+        static_cast<ULONG>(Result.Status), Supported, static_cast<unsigned>(ARRAYSIZE(KernelConfig)));
+    ARGUS_LOG(LogWIntl, Log, "  OperationCount Read=0x%04X Write=0x%04X Other=0x%04X",
         static_cast<unsigned>(Result.KtReadOperationCount), static_cast<unsigned>(Result.KtWriteOperationCount),
-        static_cast<unsigned>(Result.KtOtherOperationCount), static_cast<unsigned>(Result.KtReadTransferCount),
-        static_cast<unsigned>(Result.KtWriteTransferCount), static_cast<unsigned>(Result.KtOtherTransferCount));
+        static_cast<unsigned>(Result.KtOtherOperationCount));
+    ARGUS_LOG(LogWIntl, Log, "  TransferCount Read=0x%04X Write=0x%04X Other=0x%04X",
+        static_cast<unsigned>(Result.KtReadTransferCount), static_cast<unsigned>(Result.KtWriteTransferCount),
+        static_cast<unsigned>(Result.KtOtherTransferCount));
 }
 
 NTSTATUS FWIntlDynamic::ReferenceProcessHandleTableFrom(PEPROCESS InProcess, PHANDLE_TABLE* OutHandleTable) noexcept
 {
     *OutHandleTable = nullptr;
+    if (DynamicDataDescriptor.EpObjectTable == FWIntlDynamicDataDescriptor::UnsupportedField)
+    {
+        return STATUS_NOINTERFACE;
+    }
 
     NTSTATUS Status = PsAcquireProcessExitSynchronization(InProcess);
     if (!NT_SUCCESS(Status))

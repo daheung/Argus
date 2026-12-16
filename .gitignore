@@ -10,3 +10,10 @@ Tools/
 .env
 .env.*
 !.env.example
+
+/scripts/
+/AGENTS.md
+/generate_builtin_detection_rules.py
+
+/Docs/Design/
+/Docs/Issue/
